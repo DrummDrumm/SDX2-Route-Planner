@@ -1,0 +1,986 @@
+using System;
+using System.Collections.Generic;
+using Sandbox.Game.Gui;
+using Sandbox.Graphics;
+using Sandbox.Graphics.GUI;
+using Sandbox.ModAPI;
+using VRage.Input;
+
+namespace SDX2_RoutePlanner;
+
+/// <summary>
+/// The map window beside Flip and Burn's N list and the route plan behind it. Read-only: nothing here writes to a
+/// block, the ship, or Flip and Burn's list and selection.
+///  - Opening the N list shows the map window (ShowMapWithNav); Shift+M cycles map window, full map, off. M alone stays the game's symmetry key.
+///    Flip and Burn closes its list on a pick; with KeepNavOpen on, the plugin opens it again.
+///  - The destination is the one you set in the planner (Shift+click in a map, the GPS tab's button, another plugin
+///    through RouteApi), else the one picked in the N list. A destination set in the planner stays in the planner.
+///  - With a destination, the Route Plan panel stands beside the list (Ctrl+M opens both): top speed, thrust
+///    caps, your own waypoints (picked in the list or on the map while adding), and the COPY buttons, which
+///    put the plan on the clipboard as a plain GPS list (RoutePrint, PlanScreen).
+///  - Over the map window while the list is open: right-drag orbits, the wheel zooms, a middle click re-frames.
+/// </summary>
+internal static class SidePreview
+{
+    public static readonly MapSnapshot Snap = new MapSnapshot();
+    public static readonly RouteTracker Tracker = new RouteTracker();
+    public static RoutePath Path => Tracker.Path;
+
+    private static readonly GameCanvas canvas = new GameCanvas();
+    private static readonly PanelUi ui = new PanelUi();
+    private static readonly List<string> userNames = new List<string>();
+    private static double nextRoute, promptUntil, lastDraw;
+    private static int lastNext = -1;
+    private static string lastTarget, prevSel;
+    private static bool navOpen;
+    private static bool routePanel, adding, closingSelf;
+    private static double panelGrace; // Ctrl+M opens the N list: give F&B a moment before "list closed" closes the panel
+
+    // ---- the destination: yours (set in the planner), else Flip and Burn's pick ----
+    /// <summary>The destination set in the planner (null: Flip and Burn's pick is the destination).</summary>
+    private static string ownName;
+    private static V3 ownPos;
+    /// <summary>Flip and Burn's own pick as last read, and as it was when the planner's destination was set (another
+    /// pick in the N list since then takes over).</summary>
+    private static string fnbName, fnbSeen;
+    private static V3 fnbPos;
+
+    /// <summary>
+    /// Reads the game into the snapshot. The snapshot's destination is the planner's own when one is set, else Flip
+    /// and Burn's pick (read only: the planner's destination is never written to Flip and Burn).
+    /// </summary>
+    private static void FillSnap(double now)
+    {
+        GameState.Fill(Snap, now);
+        fnbName = Snap.FnbTargetName; fnbPos = Snap.FnbTarget;
+        // ADD WAYPOINT is on: a new pick in the N list becomes a waypoint, and the destination stays as it is
+        if (routePanel && adding && Tracker.TargetName != null && fnbName != null && fnbName != fnbSeen && fnbName != Tracker.TargetName)
+        {
+            if (ownName == null) { ownName = Tracker.TargetName; ownPos = Tracker.Target; }
+            fnbSeen = fnbName;
+            PickWaypoint(fnbName, fnbPos);
+        }
+        if (ownName == null) { fnbSeen = fnbName; return; }
+        if (fnbName != fnbSeen)
+        {
+            fnbSeen = fnbName;
+            if (fnbName != null) { ownName = null; ownTarget = null; return; } // picked in the N list since: that is the destination now
+        }
+        Snap.FnbTargetName = ownName; Snap.FnbTarget = ownPos;
+    }
+
+    /// <summary>Makes a point the planner's destination and plans to it.</summary>
+    private static void SetOwn(string name, V3 pos, bool movable)
+    {
+        ownName = name; ownPos = pos; fnbSeen = fnbName;
+        ownTarget = movable ? name : null;
+        Snap.FnbTargetName = name; Snap.FnbTarget = pos;
+        Tracker.Update(name, pos, Snap.HasShip, Snap.ShipPos, Snap.ShipVel, Snap.MaxAccel, Snap.MaxSpeed);
+        nextRoute = 0;
+    }
+
+    private static Sandbox.Game.Entities.MyCubeGrid shipWas;
+    private static Sandbox.Game.Entities.MyCubeGrid ControlledGrid() =>
+        Sandbox.Game.World.MySession.Static?.ControlledEntity?.Entity?.GetTopMostParent() as Sandbox.Game.Entities.MyCubeGrid;
+
+    /// <summary>
+    /// You took a seat in another ship than the one you last flew (not another seat of the same ship, or one on a rotor
+    /// or piston part of it; a ship docked to it is another ship). True once, as it happens.
+    /// </summary>
+    private static bool ShipChanged()
+    {
+        var g = ControlledGrid();
+        if (g == null || g == shipWas) return false;
+        var was = shipWas; shipWas = g;
+        if (was == null || was.MarkedForClose) return false;
+        try { return !Sandbox.Game.Entities.MyCubeGridGroups.Static.Mechanical.HasSameGroup(was, g); } catch { return true; }
+    }
+
+    /// <summary>The ship you fly (0: none) and its name.</summary>
+    public static long FlownShip => ControlledGrid()?.EntityId ?? 0;
+    public static string FlownShipName => ControlledGrid()?.DisplayName ?? "";
+
+    private static RouteLimits Limits => Plugin.Settings.Limits;
+
+    public static void Reset()
+    {
+        lastTarget = null; prevSel = null; promptUntil = 0; nextRoute = 0; Snap.FnbTargetName = null;
+        Tracker.Clear(); Tracker.Hold = Tracker.Adding = false;
+        lastNext = -1;
+        routePanel = adding = false;
+        ownName = ownTarget = fnbName = fnbSeen = null; shipWas = null; awayFromTarget = false;
+        padCaptured = false; ui.Focus = -1;
+        Seat.Reset(); GridObstacles.Reset();
+        ClearHandOff();
+    }
+
+    // ---- the route, for the SDX2 System Map plugin to draw (RouteHandoff) ----
+
+    private static double handedAt = -10;
+    private static bool handed;
+
+    /// <summary>
+    /// Once a second: the route you planned, set where the System Map plugin reads it to draw it (it plans nothing
+    /// itself). Your own plan and your own ship's position only; nothing while the plugin is paused.
+    /// </summary>
+    private static void HandOff(double now)
+    {
+        if (now - handedAt < 1) return;
+        handedAt = now;
+        var r = Path != null && Snap.HasShip && !PlayGuard.Blocked ? RouteHandoff.Build(Path, Snap.ShipPos, DateTime.UtcNow.Ticks, Tracker.Bends) : null;
+        if (r == null) { ClearHandOff(); return; }
+        try { AppDomain.CurrentDomain.SetData(RouteHandoff.Key, r); handed = true; } catch { }
+    }
+
+    public static void ClearHandOff()
+    {
+        if (!handed) return;
+        handed = false;
+        try { AppDomain.CurrentDomain.SetData(RouteHandoff.Key, null); } catch { }
+    }
+
+    /// <summary>Drawing quality, everywhere it applies: the sprite canvas and the map's curves.</summary>
+    public static void ApplyQuality(bool ultra)
+    {
+        GameCanvas.Ultra = ultra;
+    }
+
+    /// <summary>Another set of settings came into use (a different ship's): the map takes them up.</summary>
+    public static void SettingsSwapped()
+    {
+        var s = Plugin.Settings;
+        ApplySettings(s);
+        try { if (Sandbox.Game.World.MySession.Static != null) Replan(); } catch (Exception e) { Plugin.LogThrottled("re-plan for the ship's settings failed: " + e.Message); }
+    }
+
+    public static void ApplySettings(MapSettings s)
+    {
+        ApplyQuality(s.Ultra);
+        Tracker.Avoid = s.AvoidBodies;
+        Tracker.AvoidFields = s.AvoidFields;
+        RouteExport.Offset = s.OffsetKm * 1000;
+    }
+
+
+    /// <summary>
+    /// Admin mode or AFK (<see cref="PlayGuard"/>): the route panel closes and F&amp;B's list is left to itself.
+    /// The route is kept, so it all comes back as it was.
+    /// </summary>
+    public static void Pause()
+    {
+        routePanel = adding = false;
+        FlipAndBurnLink.BlockSearch(false);
+    }
+
+    /// <summary>
+    /// Every frame while AFK: your ship and the route keep updating (the route handed to the System Map stays
+    /// current); no input is taken.
+    /// </summary>
+    public static void ViewUpdate(double now)
+    {
+        cursorFree = false;
+        FlipAndBurnLink.BlockSearch(false);
+        FillSnap(now);
+        if (ShipChanged()) NewShip();
+        if (now >= nextRoute)
+        {
+            nextRoute = now + 0.1; // as often as when you're here: the figures on show stay current
+            Tracker.Update(Snap.FnbTargetName, Snap.FnbTarget, Snap.HasShip, Snap.ShipPos, Snap.ShipVel, Snap.MaxAccel, Snap.MaxSpeed);
+            Project();
+        }
+        if (Path != null && Snap.HasShip) Snap.RecordTrack(Snap.ShipPos, now, Path.Distance);
+    }
+
+    /// <summary>Every frame, from Plugin.Update.</summary>
+    public static void Update(double now)
+    {
+        FillSnap(now);
+        // the route stays until you clear it or arrive (getting out of the seat, or respawning, doesn't drop it)
+        Seat.Update(Snap.InCockpit, Snap.CharacterId, Snap.Dead);
+        bool was = navOpen;
+        navOpen = FlipAndBurnLink.IsNavMenuOpen();
+        if (!navOpen && was)
+        {
+            // F&B closed the list on a pick (our patch missing or bypassed): open it again
+            if (Plugin.Settings.KeepNavOpen && !closingSelf && fnbName != null && fnbName != prevSel)
+            { FlipAndBurnLink.OpenNavMenu(); navOpen = true; }
+            else
+            {
+                adding = false;
+                if (now > panelGrace) routePanel = false;
+            }
+        }
+        prevSel = fnbName;
+        closingSelf = false;
+        if (!navOpen) panelDismissed = false;
+        if (!navOpen && now > panelGrace) { routePanel = false; adding = false; }
+
+        if (ShipChanged()) NewShip();
+        GridObstacles.Update(now);
+        Tracker.Obstacles = GridObstacles.Current;
+        if (now >= nextRoute)
+        {
+            nextRoute = now + 0.1;
+            // the plan is always made with the route panel's limits: they are what the copied text says
+            Tracker.AccelScale = Limits.ThrustFraction();
+            Tracker.BrakeScale = Limits.BrakeFraction();
+            Tracker.SpeedCap = Limits.MaxSpeed;
+            // what the ship can hold itself up with near a planet: its thrust at the burn cap over its mass now (how
+            // low routes go round, onto and off worlds). The route is planned again when that changes a lot.
+            double lift = Snap.MaxAccel * Tracker.AccelScale;
+            DetourPlanner.ShipAccel = lift;
+            if (Path != null && GravityKnown() && (plannedLift > 0 ? Math.Abs(lift - plannedLift) > plannedLift * 0.1 : lift > 0) && now >= nextLiftReplan)
+            {
+                nextLiftReplan = now + 2;
+                plannedLift = lift;
+                Replan();
+            }
+            else if (plannedLift <= 0) plannedLift = lift;
+            Tracker.Hold = routePanel;
+            Tracker.Adding = routePanel && adding;
+            Tracker.Curved = Limits.Parabolic;
+            Tracker.Update(Snap.FnbTargetName, Snap.FnbTarget, Snap.HasShip, Snap.ShipPos, Snap.ShipVel, Snap.MaxAccel, Snap.MaxSpeed);
+            UpdateWater();
+            Project();
+        }
+
+        // a new destination (not one of our own points)
+        if (Tracker.TargetName != lastTarget)
+        {
+            lastTarget = Tracker.TargetName;
+            if (lastTarget != null) promptUntil = now + 8;
+            panelDismissed = false;
+            Snap.Track.Clear(); // a new route: start the flown track again
+        }
+        if (Path == null) { Snap.Track.Clear(); Snap.Prediction.Clear(); Snap.PredictionPhases.Clear(); }
+        else if (Snap.HasShip) Snap.RecordTrack(Snap.ShipPos, now, Path.Distance);
+        CheckArrived();
+        GravityWatch.Update(now, Snap);
+        HandOff(now);
+        // reached a detour: say what comes next
+        if (Tracker.Next != lastNext)
+        {
+            if (lastNext >= 0 && Tracker.Next > lastNext && Path != null) promptUntil = now + 10;
+            lastNext = Tracker.Next;
+        }
+        if (Path == null) { routePanel = false; adding = false; }
+
+        if (OutOfCockpit) { FlipAndBurnLink.BlockSearch(false); return; }
+        HandleKeys();
+        HoldCursor(now);
+        cursorFree = InGame && (navOpen || holding || RichHudCursor.Shown);
+        ClaimCursor(now);
+        FlipAndBurnLink.BlockSearch(false);
+    }
+
+    private static bool holding; // the shared mouse cursor is up
+
+    private const string CursorOwner = "ProtogenRoutePlanner";
+    private static bool claimHeld; // this plugin holds the shared cursor's claim
+    private static bool clicksOurs = true; // the mouse buttons and wheel are ours to act on this frame
+    private static double hudDrawnAt; // when the HUD panels were last drawn (their boxes are from then)
+
+    /// <summary>
+    /// What is drawn on the HUD lies over the Virtual Displays screens, so while the shared cursor is over the side map
+    /// or one of our panels (or a drag of ours is going) this plugin holds the cursor's claim: the screen underneath then
+    /// leaves the click alone. Where another plugin's panel holds it, our clicks wait. Let go as the cursor leaves.
+    /// </summary>
+    private static void ClaimCursor(double now)
+    {
+        bool want = false;
+        if (cursorFree && SharedCursor.IsUp)
+        {
+            Mouse(out float mx, out float my);
+            want = ui.Dragging != null;
+            if (!want && now - hudDrawnAt < 0.25)
+            {
+                want = panelBox.Contains(mx, my);
+                if (!want) foreach (var item in ui.Drawn) if (item.Box.Contains(mx, my)) { want = true; break; }
+            }
+        }
+        if (want) { claimHeld = SharedCursor.Claim(CursorOwner); clicksOurs = claimHeld; return; }
+        if (claimHeld) SharedCursor.Release(CursorOwner);
+        claimHeld = false;
+        clicksOurs = true;
+    }
+
+    /// <summary>
+    /// The mouse key all the Protogen plugins share (Ctrl+Alt unless changed), held: a cursor comes up and takes the mouse
+    /// off the ship, so you can use the map without turning the ship.
+    /// </summary>
+    private static void HoldCursor(double now)
+    {
+        // with the N list or another Rich HUD menu open the mouse is free already
+        bool wanted = KeysFree() && !navOpen && !RichHudCursor.Shown && routePanel;
+        holding = SharedCursor.Offer(wanted);
+    }
+
+    /// <summary>The mouse cursor is free on the game screen: F&amp;B's N list or another Rich HUD menu is open.</summary>
+    private static bool cursorFree;
+
+    /// <summary>The game screen has focus (no menu, terminal or pop-up over it).</summary>
+    private static bool InGame => GameOrCursor();
+
+    private static bool GameOrCursor() => MyScreenManager.GetScreenWithFocus() is MyGuiScreenGamePlay || SharedCursor.IsUp;
+
+    /// <summary>Our keys fire only on the plain game screen, with chat and F&amp;B's search box closed.</summary>
+    public static bool KeysFree() =>
+        GameOrCursor()
+        && !(MyAPIGateway.Gui?.ChatEntryVisible ?? false)
+        && !FlipAndBurnLink.IsSearching();
+
+    private static void HandleKeys()
+    {
+        var input = MyInput.Static;
+        if (input == null || !KeysFree()) return;
+        // each binding fires only with exactly its modifiers, so plain M stays the game's symmetry key
+        if (Binds.Copy.Pressed()) Notify(CopyPlan(out bool ok), ok);
+        else if (Binds.Plan.Pressed())
+        {
+            // again with the list and the panel up: close them (as N does)
+            if (navOpen && (routePanel || Path == null)) { closingSelf = true; FlipAndBurnLink.CloseNavMenu(); }
+            else PlanKey();
+        }
+        else switch (GamePad.Pressed())
+        {
+            // again with the list up: close it (as N does)
+            case GamePad.Shortcut.Plan: if (navOpen) { closingSelf = true; FlipAndBurnLink.CloseNavMenu(); } else PlanKey(); break;
+        }
+    }
+
+    /// <summary>
+    /// Esc (or the controller's B) on the game screen: closes what we have up (the N list with its Route Plan, else the map window unless it is
+    /// pinned) and returns true, so the game's pause menu stays shut. False with nothing to close: Esc is the game's.
+    /// </summary>
+    public static bool EscapeClose()
+    {
+        if (!WorldGate.Active || (PlayGuard.Blocked && !PlayGuard.ViewOnly)) return false;
+        if (!(MyScreenManager.GetScreenWithFocus() is MyGuiScreenGamePlay) || (MyAPIGateway.Gui?.ChatEntryVisible ?? false)) return false;
+        if (navOpen || FlipAndBurnLink.IsNavMenuOpen())
+        {
+            closingSelf = true; FlipAndBurnLink.CloseNavMenu();
+            routePanel = false;
+            adding = false; panelGrace = 0;
+            return true;
+        }
+        return false;
+    }
+
+    /// <summary>Ctrl+M: open the N list with the route panel.</summary>
+    public static void PlanKey()
+    {
+        // no route yet: the list to pick from, with the Route Plan panel beside it
+        panelDismissed = false;
+        if (!navOpen) FlipAndBurnLink.OpenNavMenu();
+        if (Path == null) return;
+        routePanel = true; adding = false; panelGrace = Plugin.Now + 1.5;
+    }
+
+    private static bool panelDismissed; // CANCEL on the Route Plan beside the N list: not brought up again by itself
+
+    private static void OpenRoutePanel() { routePanel = true; adding = false; }
+
+    /// <summary>A pick in F&amp;B's list while ADD WAYPOINT is on: it becomes a waypoint and the planner's destination stays.</summary>
+    private static bool PickWaypoint(string name, V3 v)
+    {
+        if (!routePanel || !adding || Tracker.TargetName == null) return false;
+        if (Tracker.AddUser(name, v)) Notify("Waypoint added: " + name, false);
+        else Notify(Tracker.UserPoints.Count >= 8 ? "8 waypoints at most" : "Already in the route: " + name, false);
+        return true;
+    }
+
+    /// <summary>The route's water at the route panel's thrust and brake caps.</summary>
+    private static void UpdateWater()
+    {
+        Snap.WaterThrust = Limits.ThrustFraction();
+        double brake = Limits.BrakeFraction();
+        if (!(Snap.WaterRate > 0)) { Snap.WaterUse = double.NaN; return; }
+        var p = Tracker.PathWith(Snap.WaterThrust, brake, Limits.MaxSpeed, Snap.ShipVel, Snap.MaxAccel, Snap.MaxSpeed);
+        Snap.WaterUse = p == null ? double.NaN : RouteFuel.Litres(p, Snap.MaxAccel, Snap.WaterRate);
+    }
+
+    // ---- the route plan as text ----
+
+    /// <summary>The route plan as text: a plain GPS list (RoutePrint).</summary>
+    public static string PlanText()
+    {
+        var p = Path;
+        if (p == null) return "";
+        return RoutePrint.GpsList(p, Snap.WaterUse, Limits.ThrustFraction(), Limits.BrakeFraction());
+    }
+
+    /// <summary>
+    /// Puts the route plan on the clipboard as a GPS list (the copy key, the route panel's COPY button). Returns what
+    /// to tell the pilot.
+    /// </summary>
+    public static string CopyPlan(out bool ok)
+    {
+        ok = false;
+        if (PlayGuard.Blocked) return Paused;
+        if (Path == null) return "No route to copy: pick a destination first.";
+        string text = PlanText();
+        if (string.IsNullOrEmpty(text)) return "The route can't be written out.";
+        try { VRage.Utils.MyClipboardHelper.SetClipboard(text); } catch (Exception e) { return "Can't copy: " + e.Message; }
+        ok = true;
+        return "Route copied as a GPS list: each GPS line pastes into the GPS tab.";
+    }
+
+
+    /// <summary>Shift+right-click on one of your waypoints in the full map: removes it. Null when it isn't one.</summary>
+    public static string RemoveWaypoint(string name, V3 pos)
+    {
+        int i = Tracker.UserPoints.FindIndex(u => u.Name == name);
+        if (i < 0) i = Tracker.UserPoints.FindIndex(u => V3.Distance(u.Pos, pos) < 100);
+        if (i < 0) return null;
+        string n = Tracker.UserPoints[i].Name;
+        Tracker.RemoveUser(i);
+        nextRoute = 0;
+        return "Waypoint removed: " + n + (Tracker.UserPoints.Count > 0 ? " (" + Tracker.UserPoints.Count + " left)" : "");
+    }
+
+    /// <summary>
+    /// Shift+right-click on a detour in the map: the route goes straight past that world (every detour round it), also
+    /// after it's planned again; R in the full map, or a new destination, brings the detours back.
+    /// </summary>
+    public static string RemoveDetour(string name, V3 pos)
+    {
+        int i = Tracker.Waypoints.FindIndex(w => !w.User && w.Name == name);
+        if (i < 0) i = Tracker.Waypoints.FindIndex(w => !w.User && V3.Distance(w.Pos, pos) < 100);
+        if (i < 0) return "That detour is gone";
+        string around = Tracker.Waypoints[i].Around?.Name;
+        string past = Tracker.RemoveDetour(i);
+        if (past == null) return "That isn't a detour";
+        nextRoute = 0;
+        return around != null ? "Detour removed: straight past " + past + " (R re-plans)" : "Detour removed: " + Names.Short(past);
+    }
+
+    /// <summary>Where one of your waypoints is (the point you placed, not the stop short of a station). False when it isn't one.</summary>
+    public static bool UserWaypoint(string name, out V3 pos)
+    {
+        int i = Tracker.UserPoints.FindIndex(u => u.Name == name);
+        pos = i >= 0 ? Tracker.UserPoints[i].Pos : default;
+        return i >= 0;
+    }
+
+    /// <summary>Dragging one of your waypoints up or down in the full map: moves it and plans the route again.</summary>
+    public static string MoveWaypoint(string name, V3 pos, double rise, bool flat = false)
+    {
+        int i = Tracker.UserPoints.FindIndex(u => u.Name == name);
+        if (i < 0) return "That waypoint is gone";
+        var from = Tracker.UserPoints[i].Pos;
+        if (!Tracker.MoveUser(i, pos)) return "Can't move " + name + " onto another point of the route";
+        nextRoute = 0;
+        if (flat) return name + " moved " + Fmt.Dist(V3.Distance(from, pos)) + " across";
+        return name + " moved " + Fmt.Dist(Math.Abs(rise)) + (rise >= 0 ? " up" : " down");
+    }
+
+    /// <summary>
+    /// Dragging a flip point (or a bend) up or down in the full map: the leg ending at <paramref name="leg"/> curves
+    /// through the new point without stopping. Back near the straight line, it's straight again.
+    /// </summary>
+    public static string BendLeg(string leg, V3 pos)
+    {
+        var p = Path;
+        int i = p?.LegTo(leg) ?? -1;
+        if (i < 0) return "That leg is gone";
+        var r = p.Legs[i];
+        double len = V3.Distance(r.Start, r.Target);
+        double off = V3.SegmentDistance(r.Start, r.Target, pos, out _);
+        nextRoute = 0;
+        if (off < Math.Max(1000, len * 0.005)) { Tracker.Bend(leg, null); return "Leg straightened"; }
+        Tracker.Bend(leg, pos);
+        return "Leg bent " + Fmt.Dist(off) + " off the line (flown without stopping)";
+    }
+
+    /// <summary>Shift+right-click on a bend: the leg is straight again.</summary>
+    public static string StraightenLeg(string leg)
+    {
+        if (leg == null || !Tracker.Bends.ContainsKey(leg)) return "That leg isn't bent";
+        Tracker.Bend(leg, null);
+        nextRoute = 0;
+        return "Leg straightened";
+    }
+
+    /// <summary>Where a leg's flip point drag starts from: its bend, if it has one.</summary>
+    public static bool LegBend(string leg, out V3 pos) => Tracker.Bends.TryGetValue(leg ?? "", out pos);
+
+    /// <summary>Shift+right-click in the full map: a waypoint into the route where it fits (name null = "Waypoint n").</summary>
+    public static string InsertWaypoint(string name, V3 pos)
+    {
+        if (Tracker.TargetName == null) return "Set a destination first (Shift+click)";
+        if (Tracker.UserPoints.Count >= 8) return "8 waypoints at most";
+        name = name ?? Tracker.NextUserName();
+        if (!Tracker.InsertUser(name, pos)) return "Can't add " + name + ": it's in the route already";
+        nextRoute = 0;
+        int i = Tracker.UserPoints.FindIndex(u => u.Name == name);
+        return "Waypoint added: " + name + " (point " + (i + 1) + " of " + (Tracker.UserPoints.Count + 1) + ")";
+    }
+
+    /// <summary>Shift+click in a map: make the point the planner's destination (a waypoint while adding). Flip and
+    /// Burn's own pick is left as it is.</summary>
+    public static string SetDestination(string name, string kind, V3 pos, string detail = null)
+    {
+        if (kind == "Your ship") return "That's your ship.";
+        if (routePanel && adding && Tracker.TargetName != null)
+            return Tracker.AddUser(name, pos) ? "Waypoint added: " + name : "Can't add " + name + " (already in the route, or 8 waypoints)";
+        if (name == Tracker.TargetName && V3.Distance(pos, Tracker.Target) < 100) return name + " is the destination already.";
+        SetOwn(name, pos, kind == "Waypoint");
+        return "Destination: " + name + ". " + (Binds.Plan.IsNone ? "Open the route plan" : Binds.Plan.Display + ": route plan") + ".";
+    }
+
+    /// <summary>The controlled ship's mass now (kg, with cargo); 0 when it can't be read.</summary>
+    public static double ShipMass()
+    {
+        try { var g = ControlledGrid(); return g == null ? 0 : Math.Max(0, g.GetCurrentMass()); } catch { return 0; }
+    }
+
+    /// <summary>RouteApi.Estimate: a trip through these stops with the Route Plan's limits; the map's route is left alone.</summary>
+    public static bool Estimate(VRageMath.Vector3D[] stops, double extraMassKg, out RouteEstimate.Result r)
+    {
+        var pts = new List<V3>();
+        if (stops != null) foreach (var s in stops) pts.Add(new V3(s.X, s.Y, s.Z));
+        var like = new RouteTracker
+        {
+            Avoid = Tracker.Avoid, AvoidFields = Tracker.AvoidFields, Clearance = Tracker.Clearance, ArriveRadius = Tracker.ArriveRadius, Obstacles = Tracker.Obstacles,
+            AccelScale = Limits.ThrustFraction(), BrakeScale = Limits.BrakeFraction(), SpeedCap = Limits.MaxSpeed, Curved = Limits.Parabolic,
+        };
+        return RouteEstimate.Make(like, pts, Snap.ShipPos, Snap.ShipVel, Snap.MaxAccel, Snap.MaxSpeed, ShipMass(), extraMassKg, Snap.Water, Snap.WaterCap, Snap.WaterRate, out r);
+    }
+
+    /// <summary>RouteApi.Plan / Set: the last stop becomes the destination, the others waypoints in order; with
+    /// <paramref name="open"/> the N list opens with the Route Plan.</summary>
+    public static bool PlanStops(string title, VRageMath.Vector3D[] stops, string[] names, out string warning, bool open = true)
+    {
+        warning = "";
+        int n = stops?.Length ?? 0;
+        if (n == 0) { warning = "No stops."; return false; }
+        if (n > RouteEstimate.MaxStops) { warning = RouteEstimate.MaxStops + " stops at most."; return false; }
+        string Name(int i) { string s = names != null && i < names.Length ? (names[i] ?? "").Trim() : ""; return s.Length > 0 ? s : "Stop " + (i + 1); }
+        var end = new V3(stops[n - 1].X, stops[n - 1].Y, stops[n - 1].Z);
+        adding = false;
+        SetOwn(Name(n - 1), end, false);
+        if (Tracker.TargetName != Name(n - 1)) { warning = "The planner didn't take the destination."; return false; }
+        // (the same place picked again keeps the old route's waypoints: the route is these stops and no others)
+        if (Tracker.UserPoints.Count > 0) { Tracker.UserPoints.Clear(); Tracker.Replan(Snap.ShipPos); }
+        for (int i = 0; i < n - 1; i++)
+            if (!Tracker.AddUser(Name(i), new V3(stops[i].X, stops[i].Y, stops[i].Z)))
+                warning += (warning.Length > 0 ? " " : "") + Name(i) + " was left out (it's at the same place as another stop).";
+        Tracker.Update(Name(n - 1), end, Snap.HasShip, Snap.ShipPos, Snap.ShipVel, Snap.MaxAccel, Snap.MaxSpeed);
+        nextRoute = 0;
+        if (open) PlanKey();
+        PublishNow();
+        if (!open && string.IsNullOrWhiteSpace(title)) return true; // set from a map (a drag sets it every frame): no notice
+        Notify((string.IsNullOrWhiteSpace(title) ? "Route" : title.Trim()) + ": " + n + (n == 1 ? " stop" : " stops") + " to " + Name(n - 1) + ".");
+        return true;
+    }
+
+    /// <summary>RouteApi.Stops: the route's stops as they are now, your waypoints in order and then the destination
+    /// (the detours the planner adds are not stops). False with no route.</summary>
+    public static bool CurrentStops(out VRageMath.Vector3D[] stops, out string[] names)
+    {
+        stops = new VRageMath.Vector3D[0]; names = new string[0];
+        if (Tracker.TargetName == null) return false;
+        int n = Tracker.UserPoints.Count + 1;
+        stops = new VRageMath.Vector3D[n]; names = new string[n];
+        for (int i = 0; i < n - 1; i++)
+        {
+            var u = Tracker.UserPoints[i];
+            stops[i] = new VRageMath.Vector3D(u.Pos.X, u.Pos.Y, u.Pos.Z); names[i] = u.Name;
+        }
+        var t = Tracker.Target;
+        stops[n - 1] = new VRageMath.Vector3D(t.X, t.Y, t.Z); names[n - 1] = Tracker.TargetName;
+        return true;
+    }
+
+    /// <summary>The destination is a point in space set from the map (so it can be dragged about).</summary>
+    private static string ownTarget;
+    public static bool OwnDestination(string name) => name != null && name == ownTarget && Tracker.TargetName == name;
+
+    /// <summary>Dragging the destination you set in space: moves it (up / down, or across the plane when flat).</summary>
+    public static string MoveDestination(string name, V3 from, V3 to, bool flat)
+    {
+        if (!OwnDestination(name)) return "Only a destination you placed can be moved";
+        SetOwn(name, to, true);
+        double d = flat ? V3.Distance(from, to) : Math.Abs(to.Y - from.Y);
+        return name + " moved " + Fmt.Dist(d) + (flat ? "" : to.Y >= from.Y ? " up" : " down");
+    }
+
+    /// <summary>Right-click on the destination in the full map: the route is dropped.</summary>
+    public static string ClearDestination() => ClearRoute();
+
+
+    private static readonly SeatWatch Seat = new SeatWatch();
+
+    /// <summary>
+    /// CLEAR ROUTE (the map card, Delete in the full map, right-click on the destination): drops the route and your
+    /// waypoints. Flip and Burn's own pick is left alone; it isn't planned again until you pick another.
+    /// </summary>
+    public static string ClearRoute()
+    {
+        if (Tracker.TargetName == null && Tracker.UserPoints.Count == 0) return "No route to clear";
+        string name = Tracker.TargetName;
+        DropRoute();
+        return "Route cleared" + (name != null ? ": " + name : "");
+    }
+
+
+    /// <summary>After a change made through RouteApi: the route is planned and handed to the map now, not at the
+    /// next tick, so what was dragged on the map doesn't jump back for a moment.</summary>
+    public static void PublishNow()
+    {
+        if (Tracker.TargetName != null && Snap.HasShip)
+            Tracker.Update(Tracker.TargetName, Tracker.Target, true, Snap.ShipPos, Snap.ShipVel, Snap.MaxAccel, Snap.MaxSpeed);
+        handedAt = double.MinValue;
+        HandOff(Plugin.Now);
+    }
+
+    /// <summary>RouteApi.RemoveDetour: the detour point nearest <paramref name="at"/>; the route then goes straight
+    /// past that world until <see cref="RestoreDetours"/>.</summary>
+    public static bool RemoveDetourNear(V3 at, out string warning)
+    {
+        warning = "";
+        int best = -1; double bd = double.MaxValue;
+        for (int i = Tracker.Next; i < Tracker.Waypoints.Count; i++)
+        {
+            if (Tracker.Waypoints[i].User) continue;
+            double d = V3.Distance(Tracker.Waypoints[i].Pos, at);
+            if (d < bd) { bd = d; best = i; }
+        }
+        if (best < 0) { warning = "The route has no detour."; return false; }
+        if (Tracker.RemoveDetour(best) == null) { warning = "That isn't a detour."; return false; }
+        PublishNow();
+        return true;
+    }
+
+    /// <summary>RouteApi.RestoreDetours: plans round the worlds whose detours were removed again.</summary>
+    public static bool RestoreDetours(out string warning)
+    {
+        warning = "";
+        if (Tracker.Skipped.Count == 0) { warning = "No detour was removed."; return false; }
+        Replan(true);
+        PublishNow();
+        return true;
+    }
+
+    /// <summary>The leg whose flip point or bend point is nearest <paramref name="at"/> (its end's name), or null.</summary>
+    private static string LegNear(V3 at, bool bentOnly)
+    {
+        var p = Path;
+        if (p == null) return null;
+        string best = null; double bd = double.MaxValue;
+        foreach (var leg in p.Legs)
+        {
+            if (leg.TargetName == null) continue;
+            bool bent = Tracker.Bends.TryGetValue(leg.TargetName, out var bend);
+            if (bentOnly && !bent) continue;
+            double d = bent ? V3.Distance(bend, at) : V3.Distance(leg.FlipPoint, at);
+            if (d < bd) { bd = d; best = leg.TargetName; }
+        }
+        return best;
+    }
+
+    /// <summary>RouteApi.Bend: the leg whose flip point or bend is nearest <paramref name="legPoint"/> curves through
+    /// <paramref name="to"/> (back near the straight line: straight again).</summary>
+    public static bool BendNear(V3 legPoint, V3 to, out string warning)
+    {
+        warning = "";
+        string leg = LegNear(legPoint, false);
+        if (leg == null) { warning = "No route to bend."; return false; }
+        BendLeg(leg, to);
+        PublishNow();
+        return true;
+    }
+
+    /// <summary>RouteApi.Straighten: the bent leg whose bend point is nearest <paramref name="bendPoint"/> is straight again.</summary>
+    public static bool StraightenNear(V3 bendPoint, out string warning)
+    {
+        warning = "";
+        string leg = LegNear(bendPoint, true);
+        if (leg == null) { warning = "No leg is bent."; return false; }
+        StraightenLeg(leg);
+        PublishNow();
+        return true;
+    }
+
+    /// <summary>You sat down in another ship: the route planned in the last one stays behind.</summary>
+    private static void NewShip()
+    {
+        if (Tracker.TargetName == null && Tracker.UserPoints.Count == 0) return;
+        string was = Tracker.TargetName;
+        DropRoute();
+        Notify("Another ship: the route" + (was != null ? " to " + Names.Short(was) : "") + " stays with the last one.", false);
+    }
+
+    /// <summary>The route is gone: cleared, or flown to the end. Flip and Burn's pick (not ours to clear) is ignored until it changes.</summary>
+    private static void DropRoute()
+    {
+        ownName = null; ownTarget = null;
+        Tracker.Cancel(fnbName, fnbPos);
+        Snap.FnbTargetName = fnbName; Snap.FnbTarget = fnbPos;
+        routePanel = adding = false;
+        awayFromTarget = false;
+        nextRoute = 0;
+    }
+
+    /// <summary>The ship has been well away from the destination since the route was set (so being there now is arriving).</summary>
+    private static bool awayFromTarget;
+
+    /// <summary>At the destination (inside the arrive radius, nearly stopped) after being away from it.</summary>
+    private static void CheckArrived()
+    {
+        if (Path == null || !Snap.HasShip) { awayFromTarget = false; return; }
+        // at where the route stops (above a world, short of a station), or on the point itself
+        double d = Math.Min(V3.Distance(Snap.ShipPos, Tracker.Target), V3.Distance(Snap.ShipPos, RouteExport.StopPoint(Path, out _)));
+        if (d > Tracker.ArriveRadius * 2) { awayFromTarget = true; return; }
+        if (!awayFromTarget || Tracker.Next < Tracker.Waypoints.Count) return;
+        if (d < Tracker.ArriveRadius && Snap.ShipVel.Length < 100)
+        {
+            string name = Tracker.TargetName;
+            DropRoute();
+            Notify("Arrived at " + name + ".");
+        }
+    }
+
+    public static void Notify(string text, bool ok = true)
+    {
+        if (string.IsNullOrEmpty(text)) return;
+        try { MyAPIGateway.Utilities.ShowNotification(text, 4000, ok ? "White" : "Red"); } catch { }
+        if (!ok) Plugin.Log("notice: " + text);
+    }
+
+    /// <summary>Picks the route again from where the ship is now (new detours).</summary>
+    /// <param name="detoursBack">Plan round the worlds whose detours you removed again (R in the full map).</param>
+    public static void Replan(bool detoursBack = false)
+    {
+        if (detoursBack) Tracker.Skipped.Clear();
+        Tracker.Avoid = Plugin.Settings.AvoidBodies;
+        Tracker.AvoidFields = Plugin.Settings.AvoidFields;
+        RouteExport.Offset = Plugin.Settings.OffsetKm * 1000;
+        if (Snap.HasShip) Tracker.Replan(Snap.ShipPos);
+        Snap.Track.Clear();
+        nextRoute = 0;
+    }
+
+    private static readonly List<V3> ahead = new List<V3>();
+
+    /// <summary>The ship's lift (<see cref="DetourPlanner.ShipAccel"/>) the route was last planned again for.</summary>
+    private static double plannedLift, nextLiftReplan;
+
+    private static bool GravityKnown()
+    {
+        foreach (var w in SystemData.Worlds) if (w.SurfaceG > 0) return true;
+        return false;
+    }
+
+    /// <summary>Where the ship will go from here as it corrects onto the route, to the destination (drawn dashed).</summary>
+    private static void Project()
+    {
+        var p = Path;
+        if (p == null || !Snap.HasShip) { Snap.Prediction.Clear(); Snap.PredictionPhases.Clear(); Snap.PredictionArrives = true; return; }
+        // a curved route: the point-to-point projection would overshoot a curve's many points, so instead the arc the
+        // ship flies from its velocity now onto the curve, then the curve (nothing to correct: drawn as planned)
+        if (p.Legs.Exists(l => l.Curved))
+        {
+            Trajectory.Join(Snap.ShipPos, Snap.ShipVel, p.Legs.Find(l => l.Curved), p.MaxAccel, p.MaxSpeed, Snap.Prediction, Snap.PredictionPhases);
+            Snap.PredictionArrives = true;
+            return;
+        }
+        ahead.Clear();
+        ahead.AddRange(p.Ahead());
+        Snap.PredictionArrives = Trajectory.Predict(Snap.ShipPos, Snap.ShipVel, ahead, p.MaxAccel, p.MaxSpeed, Tracker.ArriveRadius, Snap.Prediction, p.Eta, phases: Snap.PredictionPhases, stops: true);
+    }
+
+    /// <summary>Mouse in screen pixels (works under RichHud's cursor, where the GUI cursor isn't updated).</summary>
+    public static void Mouse(out float x, out float y)
+    {
+        var input = MyInput.Static;
+        var full = MyGuiManager.GetFullscreenRectangle();
+        var area = input.GetMouseAreaSize();
+        var p = input.GetMousePosition();
+        x = area.X > 0 ? p.X / area.X * full.Width : p.X;
+        y = area.Y > 0 ? p.Y / area.Y * full.Height : p.Y;
+    }
+
+    public static bool InGameScreen => InGame;
+
+    /// <summary>
+    /// Where the map draws on the HUD, for the other plugins' settings previews (<see cref="SDX2_RoutePlanner.HudAreas"/>):
+    /// name, x / y / width / height as fractions of the display, and whether it is drawn right now. The map's windows
+    /// are listed where the settings put them even while hidden. temporary: what only comes up for a while instead
+    /// (the route panel), where it was last drawn.
+    /// </summary>
+    public static void HudAreas(List<VRage.MyTuple<string, VRageMath.Vector4, bool>> list, bool temporary)
+    {
+        var full = MyGuiManager.GetFullscreenRectangle();
+        float w = full.Width, h = full.Height;
+        if (w <= 0 || h <= 0) return;
+        bool drawn = Plugin.Now - hudDrawnAt < 0.5;
+        if (!temporary) return; // nothing of ours is on the HUD all the time
+        AddArea(list, "Route panel", lastRouteBox, drawn && routeUp, w, h);
+    }
+
+    // where the route panel was last drawn (zero until first seen), and whether it was up in the last frame
+    private static Box lastRouteBox;
+    private static bool routeUp;
+
+    /// <summary>After each HUD draw: remembers where the route panel is.</summary>
+    private static void RememberAreas()
+    {
+        routeUp = panelBox.W > 0;
+        if (routeUp) lastRouteBox = panelBox;
+    }
+
+    private static void AddArea(List<VRage.MyTuple<string, VRageMath.Vector4, bool>> list, string name, Box b, bool visible, float w, float h)
+    {
+        if (b.W > 0 && b.H > 0) list.Add(VRage.MyTuple.Create(name, new VRageMath.Vector4(b.X / w, b.Y / h, b.W / w, b.H / h), visible));
+    }
+
+    public static string Paused => "Route Planner is paused (" + PlayGuard.Reason + ").";
+
+    /// <summary>When a world with Flip and Burn has loaded.</summary>
+    public static void Start() { }
+
+    // ---- the controller on the buttons under the N list ----
+    // The N list (Rich HUD) has its own controller cursor (right stick, LB clicks). These buttons take the D-pad instead:
+    // a D-pad push while they show gives them the controller, and from then the game screen's input is held (GamePlayInputPatch)
+    // so A, the D-pad and the sticks don't fly the ship or use the toolbar. B closes the list and the Route Plan (as Esc does) and
+    // the controller goes back to the ship. Keyboard or mouse use, or the buttons going away, gives it back too.
+    private static bool padCaptured;
+    private static double panelsDrawn = -1; // when DrawAll last drew buttons under the list
+
+    /// <summary>The D-pad has the buttons under the N list (the game's input is held meanwhile).</summary>
+    public static bool PadCaptured => padCaptured;
+
+    /// <summary>
+    /// From the game screen's input (each update): whether the buttons have the controller now, so the game screen
+    /// skips its input. The D-pad push that takes them and the B that closes the list go no further either.
+    /// </summary>
+    public static bool PadInput()
+    {
+        bool up = navOpen && !OutOfCockpit && !PlayGuard.Blocked && GamePad.Active;
+        bool shown = up && Plugin.Now - panelsDrawn < 0.25 && ui.HasControls;
+        const bool mapUsed = false;
+        if (!shown) { padCaptured = false; return mapUsed; }
+        if (!padCaptured)
+        {
+            if (GamePad.Dpad() == PanelUi.PadDir.None) return mapUsed;
+            padCaptured = true; ui.Focus = -1; // the first push lands on the first button
+            return true;
+        }
+        // B closes the list and the Route Plan, as Esc does
+        if (GamePad.BPressed || GamePad.BackPressed) { padCaptured = false; ui.Focus = -1; EscapeClose(); }
+        return true;
+    }
+
+    /// <summary>OnlyInCockpit is on and you're not in a ship controller: nothing drawn, no keys. Visible and the pin are
+    /// kept, so it all comes back when you sit down.</summary>
+    public static bool OutOfCockpit => Plugin.Settings.OnlyInCockpit && !Snap.InCockpit;
+
+    /// <summary>Drawn after the game screen (GamePlayDrawPatch), on the main thread. Not over the pause menu, the
+    /// terminal or a pop-up. While Rich HUD's cursor shows, a cursor is drawn over the map too (its own goes under).</summary>
+    public static void Draw()
+    {
+        double now = Plugin.Now, dt = Math.Min(0.1, Math.Max(0, now - lastDraw));
+        lastDraw = now;
+        if (OutOfCockpit || !InGame) return;
+        if (PlayGuard.Blocked && !PlayGuard.ViewOnly) return; // AFK: everything is still shown, read-only (no keys, mouse, prompts or writes)
+        panelBox = default;
+        hudDrawnAt = now;
+        DrawAll(now, dt);
+        RememberAreas();
+        if (!cursorFree || !RichHudCursor.Shown) return; // the shared cursor is the game's own, drawn on top already
+        Mouse(out float cx, out float cy);
+        if (panelBox.Contains(cx, cy))
+            RichHudCursor.Draw(cx, cy, MyGuiManager.GetFullscreenRectangle().Height);
+    }
+
+    private static Box panelBox; // the route panel this frame
+
+    private static void DrawAll(double now, double dt)
+    {
+        var full = MyGuiManager.GetFullscreenRectangle();
+        float sw = full.Width, sh = full.Height;
+        float px = Math.Max(14f, sh / 52f);
+        var path = Path;
+        string k = Binds.Plan.Display;
+        var input = MyInput.Static;
+        float mx = float.NaN, my = float.NaN;
+        if (cursorFree) Mouse(out mx, out my);
+        bool click = cursorFree && clicksOurs;
+        ui.Input(canvas, mx, my, click && input.IsLeftMousePressed(), click && input.IsNewLeftMousePressed(), click && input.IsNewLeftMouseReleased());
+        var padMove = GamePad.Take();
+        ui.PadActive = padCaptured;
+        ui.Pad(padCaptured ? padMove : PanelUi.PadDir.None, padCaptured && GamePad.ADown);
+        if (navOpen) panelsDrawn = now;
+
+
+        if (PlayGuard.Blocked) return; // AFK: no prompts or buttons
+        var list = SideLayout.FnbList(sw, sh);
+        if (path == null)
+        {
+            // no destination yet: the Route Plan panel is there all the same, saying what to do
+            if (navOpen) { PlanPlace(list, sw, sh, px, out float ex, out float ew); panelBox = PlanPanel.EmptyPlan(ui, ex, list.Y, ew, sh, px, k); }
+            return;
+        }
+        float y = navOpen ? list.Bottom + px * 0.8f : sh * 0.72f;
+
+        // the prompt: after a pick or reaching a detour while the list is closed, or with the map hidden
+        if (!routePanel && (now < promptUntil || navOpen))
+        {
+            string text = path.DetoursAhead > 0
+                ? "Route to " + Names.Short(path.TargetName) + " goes via \"" + path.Waypoints[path.Next].Name + "\" first    route plan [" + k + "]"
+                : "Route to " + path.TargetName + "   route plan [" + k + "]";
+            float w = canvas.TextWidth(text, px) + px * 2, h = px * 1.8f;
+            var promptBox = new Box((sw - w) / 2, y, w, h);
+            float fade = navOpen ? 1 : (float)Math.Min(1, (promptUntil - now) / 1.5);
+            var th = MapTheme.Current;
+            var accent = path.DetoursAhead > 0 ? th.Detour : th.Accent;
+            canvas.Rect(promptBox.X, promptBox.Y, w, h, th.ApPanel.WithAlpha(fade));
+            canvas.Rect(promptBox.X, promptBox.Y, Math.Max(2f, px / 7f), h, th.Trim.WithAlpha(fade));
+            canvas.Rect(promptBox.X, promptBox.Bottom - 2, w, 2, accent.WithAlpha(fade));
+            canvas.Text(text, promptBox.X + px, promptBox.Y + px * 0.38f, px, th.ApText.WithAlpha(fade));
+            if (ui.Released && promptBox.Contains(mx, my)) PlanKey();
+        }
+        if (!navOpen) return;
+        if (!routePanel)
+        {
+            // the Route Plan comes up with the list every time; after CLOSE it stays away until the list opens again
+            // or the destination changes
+            if (panelDismissed) return;
+            routePanel = true; adding = false;
+        }
+
+        // the route panel, on the other side of the list from the map
+        PlanPlace(list, sw, sh, px, out float px0, out float pw);
+        userNames.Clear();
+        foreach (var u in Tracker.UserPoints) userNames.Add(u.Name);
+        var hit = PlanPanel.RoutePanel(ui, px0, list.Y, pw, sh, px, path, Limits, Snap.MaxSpeed, Snap.MaxAccel, userNames, adding, Binds.Copy.Display, now);
+        panelBox = hit.Panel;
+        RouteHit(hit);
+    }
+
+    /// <summary>Where the Route Plan panel goes: left of F&amp;B's list, or right of it (a setting).</summary>
+    private static void PlanPlace(Box list, float sw, float sh, float px, out float x, out float w)
+    {
+        float margin = sh * 0.022f;
+        bool left = !Plugin.Settings.PreviewLeft;
+        float room = left ? list.X - margin * 2 : sw - list.Right - margin * 2;
+        w = Math.Max(px * 18, Math.Min(room, px * 32));
+        x = left ? list.X - margin - w : list.Right + margin;
+    }
+
+    private static void RouteHit(PlanPanel.RouteHit hit)
+    {
+        if (hit.Changed) nextRoute = 0;
+        if (hit.Remove >= 0) { Tracker.RemoveUser(hit.Remove); nextRoute = 0; }
+        if (hit.ToggleAdd) adding = !adding;
+        if (hit.Cancel) { routePanel = adding = false; panelDismissed = true; Plugin.SaveSettings(); }
+        else if (hit.CopyGps) { Plugin.SaveSettings(); Notify(CopyPlan(out bool ok), ok); }
+        else if (hit.View) { Plugin.SaveSettings(); PlanScreen.Open(); }
+    }
+
+    /// <summary>ADD WAYPOINT is on in the route editor: a pick adds a waypoint.</summary>
+    public static bool AddingWaypoint => routePanel && adding && Tracker.TargetName != null;
+
+
+}

@@ -1,0 +1,27 @@
+<?xml version="1.0"?>
+<PluginData xmlns:xsd="http://www.w3.org/2001/XMLSchema" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:type="GitHubPlugin">
+  <!-- The ID of your plugin, never change this -->
+  <Id>227A6542-DD7E-4FC8-A808-E3C5FD8AF5E8</Id>
+  <!-- GitHub repository: owner/repo -->
+  <RepoId>DrummDrumm/SDX2_RoutePlanner</RepoId>
+  <FriendlyName>SDX2 Route Planner</FriendlyName>
+  <Author>DrummDrumm</Author>
+  <Tooltip>Read-only route planner for SDX2: plots routes from Flip and Burn's N list and your GPS points, and copies the plan as a GPS list.</Tooltip>
+  <Description>
+    A read-only route planner for Sigma Draconis Expanse 2 (SDX2), built round Flip and Burn's N list. Pick a destination in that list, or send one of your saved GPS points from the terminal's GPS tab, and the Route Plan beside the list shows the route: burn, coast and brake legs, the flip point, ETA, water use, sector borders crossed, and detours round planets and moons. Ctrl+M opens it. Every key can be rebound.
+
+    It flies nothing and writes to no block. Ctrl+Shift+M copies the plan as a plain GPS list, each point marked stop or through.
+
+    It has no map of its own: with SDX2 System Map loaded as well, the planned route is drawn on that map.
+
+    Client side only. It reads your own ship, your GPS list and Flip and Burn's list; no other grids, no chat, nothing from Spectrum. Off in admin mode and spectator, view-only when AFK. Needs the SDX2 Flip and Burn mod.
+  </Description>
+  <SourceDirectories>
+    <Directory>ClientPlugin</Directory>
+    <Directory>Core</Directory>
+  </SourceDirectories>
+  <Commit>0000000000000000000000000000000000000000</Commit>
+  <!-- CLR = Pulsar Legacy (.NET Framework 4.8), CoreCLR = Pulsar Interim (.NET 10). -->
+  <Runtimes>CLR,CoreCLR</Runtimes>
+  <Platforms>Windows</Platforms>
+</PluginData>
