@@ -1,6 +1,6 @@
 <p align="center"><img src="Docs/images/protogen-systems-logo.png" alt="Protogen Systems" width="720"></p>
 
-# SDX2 Route Planner
+# Protogen Systems Map Companion Route Planner
 
 A standalone Pulsar client plugin: a **read-only** route planner for the Sigma Draconis Expanse 2 system. It plots
 routes to the destinations in **Flip and Burn's N list** and to your **saved GPS points**, and can put the plan on
@@ -41,7 +41,7 @@ Built to sit inside SDX2's client-plugin rules and PluginHub's review points:
 - **Off in admin mode and spectator; view-only when AFK.**
 - **No network calls, no bundled binaries, no changes to game or mod files.**
 
-Not in this plugin: any link to an autopilot, a burn guide, LCD scripts, a drive-signature cap, routing round your
+Not in this plugin: any writing to or running of a programmable block, a burn guide, LCD scripts, a drive-signature cap, routing round your
 own and your faction's bases, a gravity check along the route, and any asteroid scan, warning or dodge.
 
 ## In game
@@ -97,11 +97,23 @@ server.
 The Route Plan has **COPY GPS LIST** and **VIEW TEXT** (a window showing the list, with its own copy button).
 Ctrl+Shift+M copies it too. Nothing is written anywhere but your clipboard.
 
+The list in the VIEW TEXT window can be edited. **Apply to route** makes the edited list the planner's route, and
+the System Map then draws it:
+
+- add, delete or move GPS lines (a new last line is a new destination, any other new line a waypoint);
+- change `top`, `burn` and `brake`;
+- delete a detour's line to go straight past that world;
+- `stop` on a waypoint, `cap`, `wait`, `face` and a `clear` line are kept and written back in the list.
+
+Each point's speed and reach, the stop short of the destination, and the planner's own points (detours and the
+points of a curved leg) are written again from the plan, so editing those does nothing. Only the planner's route
+changes; nothing is written to any block.
+
 The list is plain text you could write by hand: comment lines with the route's figures, three settings, then one
 GPS line per point in flight order. Each GPS line pastes into the game's GPS tab.
 
 ```
-# SDX2 Route Planner: route to Dock  Alpha
+# Protogen Systems Map Companion Route Planner: route to Dock  Alpha
 # 6,843 km   ETA 37 m 28 s   water 125.0 kL   accel 0.90 g
 # Planned from -5986680.5, -460089.5, 6039109.5
 # The stop is short of the point
@@ -126,8 +138,8 @@ GPS:2 stop within 500 Dock  Alpha:10652.5:-808717.9:6439033.3:
 | `wait N` | On a stop: stay there N seconds once at rest (`2m` works too), then fly on |
 | `face next` / `ahead` / `back` | On a stop: turn the nose toward the next point, the way it was travelling, or back the way it came, before flying on or handing back |
 
-The planner does not write `cap`, `clear`, `wait` or `face`: add them by hand where you want them (the route autopilot script reads
-them).
+The planner does not come up with `cap`, `clear`, `wait` or `face` itself: add them in the VIEW TEXT window (it keeps
+them) or by hand afterwards (the route autopilot script reads them).
 
 A curved leg is listed as a few `through` points (named "Arc to ...") that keep its shape to within a tenth of the
 clearance kept above worlds. The list also explains its own terms in three comment lines, left out above.
@@ -140,17 +152,23 @@ look for asteroids; Flip and Burn's own warning is the one to watch.
 ## The route autopilot script (optional)
 
 `PB Autopilot/Protogen Systems - Route Autopilot.cs` is a programmable-block script that flies a flight list in the
-form above. It is separate from the plugin: the plugin never talks to it, finds it or writes to it. You put the list
-in the block's Custom Data yourself, typed or pasted, and run the block with the argument `go`.
+form above. With its instructions it is longer than the 100,000 characters a block's editor takes, so paste
+`Protogen Systems - Route Autopilot (paste this).cs` into the block: the same code without the comments
+(`python make-paste.py` in that folder makes it again after a change). The plugin never writes to it or runs it. While the script flies a list on the ship you control, the plugin reads that block's Custom Data (the list and the script's Status section) and shows the list being flown on the System Map. You put the list
+in the block's Custom Data yourself, typed or pasted, and run the block with the argument `go`. The script reads
+its own Custom Data by itself whenever it changes.
 
 - `stop` points are flown to and rested at; `through` points are passed without stopping, slowed only as far as the
   turn needs or to the speed you gave; points that bend the path under 25 degrees are flown as one curve.
 - `go` starts at the first point (or carries on after you took the controls), `go 3` starts at the third point,
   `manual` hands the ship back. The script's header lists the rest.
+- The sections of its Custom Data are tagged with the block's own name: a block named `Nav` uses `[Nav Flight List]`,
+  `[Nav Config]` and `[Nav Log]`. Rename the block and the script renames its tags to match. A list at the very
+  top, above any tag, is read too.
 - The script knows nothing about worlds, asteroids or other ships. The points are the route.
 - SDX2: script access needs a support ticket, and all your PBs together must stay under 0.5 ms per cycle.
 
-`PB Autopilot/Check` compiles the script the way the game does and flies it in a simulation (`dotnet run -c Release`
+`PB Autopilot/Check` compiles the paste form the way the game does and flies it in a simulation (`dotnet run -c Release`
 there), including the two example lists the planner's tests write to `previews/`.
 
 ## Build, test, deploy
@@ -162,7 +180,7 @@ there), including the two example lists the planner's tests write to `previews/`
 - Tests: `dotnet run -c Release --project Tests`. They check `Core` and write pictures of the Route Plan and an example
   GPS list to `previews/`. The stations they use are made-up points.
 - Local deploy: `.\Deploy-LocalDev.ps1` (or `-Edition Legacy`) builds and copies the plugin to Pulsar's
-  `Local\SDX2_RoutePlanner` folder. Close the game first, then select SDX2 Route Planner in Pulsar.
+  `Local\SDX2_RoutePlanner` folder. Close the game first, then select Protogen Systems Map Companion Route Planner in Pulsar.
 
 ## Disclaimer
 

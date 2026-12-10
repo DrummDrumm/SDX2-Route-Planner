@@ -4,7 +4,7 @@
   <Id>227A6542-DD7E-4FC8-A808-E3C5FD8AF5E8</Id>
   <!-- GitHub repository: owner/repo -->
   <RepoId>DrummDrumm/SDX2_RoutePlanner</RepoId>
-  <FriendlyName>SDX2 Route Planner</FriendlyName>
+  <FriendlyName>Protogen Systems Map Companion Route Planner</FriendlyName>
   <Author>DrummDrumm</Author>
   <Tooltip>Read-only route planner for SDX2: plots routes from Flip and Burn's N list and your GPS points, and copies the plan as a GPS list.</Tooltip>
   <Description>

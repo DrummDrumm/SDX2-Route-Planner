@@ -1,14 +1,28 @@
 // Protogen Systems - Route Autopilot v1 - flies a flight list you put in this block's Custom Data.
-// Nothing writes to this block but you: type the list, or paste one you copied (SDX2 Route Planner's COPY GPS LIST
+// Nothing writes to this block but you: type the list, or paste one you copied (Protogen Systems Map Companion Route Planner's COPY GPS LIST
 // makes one in this form). No plugin talks to this script and it reads nothing from one.
 //
 // SETUP
-//  1. Put this script in a programmable block on the ship (SDX2: script access needs a #sigma-support ticket).
+//  1. Put the script in a programmable block on the ship (SDX2: script access needs a #sigma-support ticket).
+//     This file with its instructions is over the editor's 100,000 characters: paste the short form,
+//     "Protogen Systems - Route Autopilot (paste this).cs" (the same code without the comments).
 //  2. The ship needs a cockpit or remote control, gyros (RCS Control Computer or braced gyros) and its fusion drives
 //     (sdx_drive*) all facing one way, as SDX2 requires anyway. Only the drives push the ship along: it turns them
 //     the way it needs to go, and leaves RCS thrusters to the turning and the dampeners.
-//  3. Put the flight list in the block's Custom Data (at the top, or under a [Flight List] line), then run the
-//     block with the argument  go  (go 3  starts at the list's third point).
+//  3. Put the flight list in the block's Custom Data (at the top, or under its Flight List tag), then run the
+//     block with the argument  go  (go 3  starts at the list's third point). The script reads its own Custom
+//     Data by itself, each time it changes: there is nothing to load.
+//
+// TAGS
+//  The sections of this block's Custom Data are tagged with the block's own name. A block named  Nav  uses
+//     [Nav Flight List]   the flight list (a list at the very top, above any tag, is read too)
+//     [Nav Config]        the optional settings
+//     [Nav Log]           the turn log the script keeps
+//     [Nav Status]        four lines the script writes when they change: that it is this script, its state, and
+//                         which point of the list it is flying to. Nothing reads it but you, and (if you run it)
+//                         the Protogen Systems Map Companion Route Planner plugin, which then shows the list being flown on the map
+//  Rename the block and the script renames its tags in Custom Data to match (also tags left by an older version:
+//  [Flight List], [SDX2 Autopilot Config], [SDX2 Turn Log]). Square brackets in the block's name are left out.
 //
 // THE FLIGHT LIST
 //     top 20000                 top speed for the whole route, m/s (left out: 50000, or MaxSpeed in the config)
@@ -87,29 +101,8 @@
 //    (on the near side a little before, so it has room to turn) or the ship's speed against yours passes 3 m/s. Nearer than the band when you run it, it backs off first. A ship
 //    that burns is followed with a lag (each correction is a turn and a burn of the main drives). Dampeners stay
 //    off. The lock, the thrust and what ends it are as for approach.
-//  - Formation (ships linked by antenna; each needs this script, an antenna switched on and broadcasting, and
-//    owners in the same faction): one ship leads and flies the route, the others hold a place beside it.
-//      lead            on the leading ship: start (or, run again, end) leading. It then says where it is twice a
-//                      second over the antenna, whether it is on a route, flown by hand or lying still
-//      lead 3000       the same, with 3 km between ships (2 km when not given; never under 1.2 km, as Flip and Burn
-//                      slows ships within 1 km of a friendly one)
-//      form            on each other ship: join the nearest leader heard (run again, or touch the controls, to leave)
-//    The leader gives each ship that joins a slot: 1 to its right and half a spacing back, 2 the same to the left,
-//    3 and 4 two spacings out and one back, and so on (right and left of the way the route runs, level with the
-//    system's plane), so every ship has its own lane beside the route. A ship in formation flies in the leader's
-//    frame: it burns as the leader burns, turns its drives the way the leader's face (so it flips when the leader
-//    flips), and corrects toward its slot. It never uses the route itself, so only the leader needs one.
-//    The pace is the slowest ship's: every ship reports its full acceleration, and the leader holds its own burn and
-//    brake to 80% of the lowest (the other 20% is what that ship corrects with), and its speed to the lowest MaxSpeed
-//    set. Join before the leader engages: a ship that joins a
-//    leader already burning has only that 20% to catch up with.
-//    Arriving: when the leader has arrived, each ship comes to rest in its slot and hands back (dampeners on).
-//    When the leader ends the formation, or you leave it, you have the controls with the dampeners off (the ship
-//    keeps its speed). If the antenna link drops, the ship flies on along the leader's last course and says so; it
-//    does not brake by itself. Followers do not steer round anything: the leader's route is planned for the leader.
-//    SDX2: fly this with a pilot aboard each ship; an unpiloted follower counts as a drone under the server rules.
-//  - Arguments: manual (or stop) | go [n] (fly the flight list in Custom Data, from point n) | prograde | retrograde | brake | approach [m] | match [m] | lead [m] | form
-//  - Optional settings: a [SDX2 Autopilot Config] section in Custom Data, keys below (defaults shown):
+//  - Arguments: manual (or stop) | go [n] (fly the flight list in Custom Data, from point n) | prograde | retrograde | brake | approach [m] | match [m]
+//  - Optional settings: the Config section in Custom Data (see TAGS), keys below (defaults shown):
 //      TurnRate=3        the most it asks the gyros for, rad/s. It turns as fast as the ship is seen to; lower caps it
 //      BrakeMargin=0.8   share of max acceleration planned for stops, bends and corners (the rest is a reserve)
 //      MaxSpeed=0        m/s, 0 = the flight list's top
@@ -121,14 +114,48 @@
 //      LowWater=1        0 = off. On a route, when the tanks are down to about what stopping from the ship's speed
 //                        burns (learned from what the drives use as they burn), it brakes to rest there and then,
 //                        rather than fly on and run dry at speed
-//      TurnLog=1         0 = off. While flying, a line every 3 s in a [SDX2 Turn Log] section of Custom Data (the last
+//      TurnLog=1         0 = off. While flying, a line every 3 s in the Log section of Custom Data (the last
 //                        100 kept): clock time, mode, point, speed, which way the drives face against the travel
 //                        (+1 along it, -1 braking), the turn rate asked for, what the gyros are set to, the ship's real
 //                        turn rate, throttle, gyros working / on override, pilot seated and turn input, dampeners.
 //
 // SDX2 performance: runs every 10 ticks while flying and every 100 while idle, no block scans per tick.
 
-const string ListHeader = "[Flight List]", ConfigHeader = "[SDX2 Autopilot Config]", LogHeader = "[SDX2 Turn Log]";
+// the tags of this block's Custom Data sections: made from the block's name (Tags), these until then
+static string ListHeader = "[Flight List]", ConfigHeader = "[SDX2 Autopilot Config]", LogHeader = "[SDX2 Turn Log]";
+static string StatusHeader = "[Status]";
+const string ListEnd = " Flight List]", ConfigEnd = " Config]", LogEnd = " Log]", StatusEnd = " Status]";
+string tagName;
+
+// The block's name gives the tags. When it is new (the first run, or the block was renamed) the tags in Custom Data
+// that are this script's (by what they end with, or an older version's) are set to the name. Only header lines
+// change: the list itself stays the same text, so a route being flown carries on.
+void Tags()
+{
+    string name = (Me.CustomName ?? "").Replace("[", "").Replace("]", "").Replace("\n", " ").Replace("\r", "").Trim();
+    if (name.Length == 0) name = "Autopilot";
+    if (name == tagName) return;
+    tagName = name;
+    ListHeader = "[" + name + ListEnd; ConfigHeader = "[" + name + ConfigEnd; LogHeader = "[" + name + LogEnd; StatusHeader = "[" + name + StatusEnd;
+    var cd = Me.CustomData ?? "";
+    if (cd.IndexOf('[') < 0) return;
+    var sb = new StringBuilder(); bool changed = false;
+    var lines = cd.Replace("\r\n", "\n").Split('\n');
+    for (int i = 0; i < lines.Length; i++)
+    {
+        string t = lines[i].Trim(), to = null;
+        if (t.StartsWith("[") && t.EndsWith("]"))
+        {
+            if (t == "[Flight List]" || t.EndsWith(ListEnd)) to = ListHeader;
+            else if (t == "[SDX2 Autopilot Config]" || t.EndsWith(ConfigEnd)) to = ConfigHeader;
+            else if (t == "[SDX2 Turn Log]" || t.EndsWith(LogEnd)) to = LogHeader;
+            else if (t.EndsWith(StatusEnd)) to = StatusHeader;
+        }
+        if (to != null && to != t) { changed = true; sb.Append(to); } else sb.Append(lines[i]);
+        if (i < lines.Length - 1) sb.Append('\n');
+    }
+    if (changed) Me.CustomData = sb.ToString();
+}
 
 readonly List<IMyShipController> controllers = new List<IMyShipController>();
 readonly List<IMyGyro> gyros = new List<IMyGyro>();
@@ -154,26 +181,7 @@ const double QuietFor = 1.5; // after a takeover: s without input before it paus
 bool handHeld; string handWhy = ""; // the input has become a takeover (held TakeoverAfter s, or dampeners on), and why
 bool flying;
 bool paused; // a route the pilot took over from: let go, but held until manual control is confirmed (or it resumes)
-string mode = "route"; // what Fly() does: route | prograde | retrograde | brake | approach | match | form
-// formation over the antenna (IGC). The leader broadcasts its state on FormTag + its owner's faction tag; a ship in
-// formation answers the leader alone (FormJoin) with its name, full acceleration and speed cap
-const string FormTag = "SDX2.Form.", FormJoin = "SDX2.Form.Join";
-const double FormSpacing = 2000, FormSpacingMin = 1200; // m between ships (Flip and Burn slows ships within 1 km of a friendly one)
-const double LeadShare = 0.8;     // the leader burns at no more than this share of the slowest ship's acceleration
-const double LinkLost = 5, MemberTimeout = 15; // s without hearing the leader / a member
-const int MaxMembers = 8;
-class Member { public string Name = ""; public double Accel, Cap, Seen; public int Slot; }
-class Heard { public string Name = ""; public Vector3D Pos; public double Seen; }
-IMyBroadcastListener formListen; string formTag = "";
-bool leading; double formSpacing = FormSpacing, fleetAccel, fleetCap, fleetShare; int castRun;
-readonly Dictionary<long, Member> members = new Dictionary<long, Member>();
-readonly Dictionary<long, Heard> heard = new Dictionary<long, Heard>();
-readonly List<long> gone = new List<long>();
-// the leader's own state as flown this run (curRun), and the way its route runs (the formation's axis)
-Vector3D curP, curV, curAcc, curDrive, leadAxis = Vector3D.Forward; int curRun = -1;
-// in formation: the leader followed, its state as last heard (moved on by the message's age) and this ship's slot
-long leadId; string leadName = ""; Vector3D ldPos, ldVel, ldAcc, ldDrive, ldAxis = Vector3D.Forward;
-double ldSeen = -100, ldSpacing = FormSpacing, helloAt = -100; int ldFlag, mySlot; bool ldLost;
+string mode = "route"; // what Fly() does: route | prograde | retrograde | brake | approach | match
 // approach: the ship locked in WeaponCore when the command ran (its id), where it was last seen and how it drifts
 Func<long, int, MyDetectedEntityInfo> wcFocus;
 long apId; Vector3D apPos, apVel; double apSeen, apKeep, apRadius; string apName = ""; bool apLost;
@@ -190,6 +198,7 @@ int logRuns;
 
 public Program()
 {
+    Tags();
     // the turn log so far (it carries on across a reload)
     bool inLog = false;
     foreach (var raw in Me.CustomData.Split('\n'))
@@ -208,13 +217,11 @@ public Program()
         if (s[1] == "1" && ReadRoute(Me.CustomData, false) && Blocks()) { flying = true; state = "flying"; msg = "Resumed"; startedAt = -10; }
         else if (s[1] == "2" && ReadRoute(Me.CustomData, false)) { paused = true; state = "manual"; msg = "Pilot took the controls"; }
     }
-    if (s.Length >= 5 && s[3] == "1") { leading = true; formSpacing = Math.Max(FormSpacingMin, Nav.D(s[4])); }
-    try { formTag = FormTag + Me.GetOwnerFactionTag(); formListen = IGC.RegisterBroadcastListener(formTag); } catch { formListen = null; }
-    Runtime.UpdateFrequency = flying || leading ? UpdateFrequency.Update10 : UpdateFrequency.Update100;
+    Runtime.UpdateFrequency = flying ? UpdateFrequency.Update10 : UpdateFrequency.Update100;
 }
 
-// hotbar turns and a place in a formation aren't resumed; leading is
-public void Save() { Storage = lastId + "|" + (flying && mode == "route" ? "1" : paused ? "2" : "0") + "|" + idx + "|" + (leading ? "1" : "0") + "|" + formSpacing.ToString("0"); }
+// hotbar turns aren't resumed
+public void Save() { Storage = lastId + "|" + (flying && mode == "route" ? "1" : paused ? "2" : "0") + "|" + idx; }
 
 double statusAt = -10, echoAt = -10;
 string echoState, echoMsg;
@@ -223,6 +230,7 @@ public void Main(string arg, UpdateType source)
 {
     time += Runtime.TimeSinceLastRun.TotalSeconds;
     runs++;
+    Tags(); // (a string compare unless the block was renamed)
     arg = (arg ?? "").Trim().ToLowerInvariant();
     if (arg == "manual") { if (flying || paused) Release("override", paused ? "Manual control confirmed" : "Manual control from the hotbar", false); }
     else if (arg == "stop" || arg == "off") Release("stopped", "Stopped by command", false);
@@ -250,32 +258,22 @@ public void Main(string arg, UpdateType source)
         else Approach("match", arg.Length > 6 ? Nav.D(arg.Substring(6).Trim()) : 0);
     }
 
-    else if (arg == "lead" || arg.StartsWith("lead ")) Lead(arg.Length > 5 ? Nav.D(arg.Substring(5).Trim()) : 0);
-    else if (arg == "form" || arg == "formation" || arg == "join")
-    {
-        if (flying && mode == "form") Release("override", "Left the formation: you have the controls", false); // same key again: off
-        else Join();
-    }
-
     var cd = Me.CustomData;
     if (!ReferenceEquals(cd, lastCd) && cd != lastCd) { lastCd = cd; ReadSettings(cd); Orders(cd); }
 
-    Hear();
     if (flying) Fly();
-    if (leading) Cast();
     // status about every 1.7 s in flight, whatever the run rate (a long coast runs at Update100)
-    if (flying && time - statusAt >= 1.6 || lastStatus == null) { statusAt = time; WriteStatus(); }
+    if (time - statusAt >= 1.6 || lastStatus == null) { statusAt = time; WriteStatus(); }
     // the terminal readout: once a second, or at once when a command came in or the state or message changed
     if (arg == "" && time - echoAt < 1 && state == echoState && msg == echoMsg) return;
     echoAt = time; echoState = state; echoMsg = msg;
-    Echo("Protogen Systems - Route Autopilot\n" + state.ToUpperInvariant() + ((mode == "approach" || mode == "match") && flying ? " - " + apName : mode == "form" && flying ? " - " + leadName : target != "" ? " - " + target : "") + "\n" + msg
-         + (leading ? "\nLeading " + members.Count + " ship" + (members.Count == 1 ? "" : "s") + ", " + Nav.Km(formSpacing) + " apart" + (fleetShare > 0 && fleetShare < 0.995 ? ", thrust held to " + (fleetShare * 100).ToString("0") + "%" : "") : "")
+    Echo("Protogen Systems - Route Autopilot\n" + state.ToUpperInvariant() + ((mode == "approach" || mode == "match") && flying ? " - " + apName : target != "" ? " - " + target : "") + "\n" + msg
          + (flying && mode == "route" ? "\nPoint " + (idx + 1) + " of " + route.Count + "\n" + Nav.Km(last.Dist) + "  " + Nav.Speed(last.SpeedNow) : "")
          + (flying && mode == "approach" ? "\n" + Nav.Km(last.Dist) + " to go  closing " + Nav.Speed(last.SpeedNow) : "")
          + (flying && mode == "match" ? "\nRange " + Nav.Km(last.Dist) + "  speed against it " + Nav.Speed(last.SpeedNow) : "")
          + (flying && mode != "route" && mode != "approach" && mode != "match" ? "\n" + Nav.Speed(last.SpeedNow) : "")
          + (thrustCap < 0.995 || brakeCap < 0.995 ? "\nThrust cap " + (thrustCap * 100).ToString("0") + "% burn, " + (brakeCap * 100).ToString("0") + "% brake" : "")
-         + "\n\nRun: manual | go | prograde | retrograde | brake | approach | match | lead | form\nLast run " + Runtime.LastRunTimeMs.ToString("0.000") + " ms");
+         + "\n\nRun: manual | go | prograde | retrograde | brake | approach | match\nLast run " + Runtime.LastRunTimeMs.ToString("0.000") + " ms");
 }
 
 // ------------------------------------------------------------------ the flight list (typed or pasted by the pilot)
@@ -294,7 +292,7 @@ void Orders(string cd)
     else { paused = false; state = flying ? state : "idle"; msg = "Flight list to " + target + " loaded (" + route.Count + " points): run 'go'"; }
 }
 
-/// <summary>The flight list's own lines in Custom Data: what is at the top or under [Flight List], notes left out.</summary>
+/// <summary>The flight list's own lines in Custom Data: what is at the top or under the Flight List tag, notes left out.</summary>
 static string ListText(string cd)
 {
     var sb = new StringBuilder(); bool inside = true;
@@ -394,7 +392,7 @@ IMyShipController Controller()
 
 void Engage()
 {
-    if (route.Count == 0 && !ReadRoute(Me.CustomData, true)) { Release("error", "No flight list in Custom Data (GPS lines, top to bottom)", true); return; }
+    if (route.Count == 0 && !ReadRoute(Me.CustomData, true)) { Release("error", "No flight list in Custom Data (GPS lines at the top or under " + ListHeader + ")", true); return; }
     if (!Blocks()) { Release("error", msg, true); return; }
     var c = Controller();
     c.DampenersOverride = false; // dampeners on = the pilot taking over
@@ -479,164 +477,9 @@ void Approach(string m, double keep)
     WriteStatus();
 }
 
-// ------------------------------------------------------------------ formation
+// ------------------------------------------------------------------ helpers
 
 static string N(double d, string f) { return d.ToString(f, System.Globalization.CultureInfo.InvariantCulture); }
-static void Put(StringBuilder sb, Vector3D v, string f) { sb.Append('|').Append(N(v.X, f)).Append('|').Append(N(v.Y, f)).Append('|').Append(N(v.Z, f)); }
-static Vector3D Vec(string[] f, int i) { return new Vector3D(Nav.D(f[i]), Nav.D(f[i + 1]), Nav.D(f[i + 2])); }
-string ShipName() { return (Me.CubeGrid.CustomName ?? "ship").Replace('|', '/').Replace(',', ' ').Replace('\n', ' '); }
-
-/// <summary>lead [m]: start leading a formation (again with no distance: end it). The ship says where it is over the
-/// antenna from then on, on a route or not.</summary>
-void Lead(double spacing)
-{
-    if (formListen == null) { msg = "Formation: this block can't use the antenna link"; lastStatus = null; WriteStatus(); return; }
-    if (leading && spacing <= 0)
-    {
-        Cast(2); // tell the ships in formation it's over
-        leading = false; members.Clear(); fleetAccel = fleetCap = fleetShare = 0;
-        if (!flying) Runtime.UpdateFrequency = UpdateFrequency.Update100;
-        msg = "Formation ended"; Log("formation: ended", true);
-        lastStatus = null; WriteStatus();
-        return;
-    }
-    if (flying && mode == "form") Release("override", "", false);
-    if (spacing > 0) formSpacing = Math.Max(FormSpacingMin, spacing);
-    if (!flying && !Blocks()) { lastStatus = null; WriteStatus(); return; }
-    if (!leading) { leading = true; castRun = 0; Log("formation: leading, " + formSpacing.ToString("0") + " m apart", true); }
-    msg = "Leading a formation, ships " + Nav.Km(formSpacing) + " apart: the others run 'form'";
-    Runtime.UpdateFrequency = UpdateFrequency.Update10;
-    lastStatus = null; WriteStatus();
-}
-
-/// <summary>form: join the nearest leader heard in the last few seconds and hold the slot it gives.</summary>
-void Join()
-{
-    if (!Blocks()) { state = "error"; lastStatus = null; WriteStatus(); return; }
-    var c = Controller(); var p = c.CenterOfMass;
-    long best = 0; double bd = double.MaxValue;
-    foreach (var kv in heard)
-    {
-        if (time - kv.Value.Seen > 5) continue;
-        double d = Vector3D.Distance(p, kv.Value.Pos);
-        if (d < bd) { bd = d; best = kv.Key; }
-    }
-    if (best == 0)
-    {
-        msg = "Formation: no leader heard (antennas on and in range, same faction, and the leader running 'lead'?)";
-        lastStatus = null; WriteStatus();
-        return;
-    }
-    if (flying || paused) Release("override", "", false);
-    if (leading) { Cast(2); leading = false; members.Clear(); fleetAccel = fleetCap = fleetShare = 0; }
-    c.DampenersOverride = false; // the drives hold the slot; dampeners would brake against space, not the leader
-    mode = "form"; flying = true; handStart = -1; startedAt = time; state = "formation";
-    leadId = best; leadName = heard[best].Name; ldSeen = -100; mySlot = 0; ldLost = false; helloAt = -100; ldFlag = 0;
-    velocity.Reset();
-    settings.Observed = 0; settings.Stuck = 0; settings.Burning = false;
-    msg = "Joining " + leadName;
-    Runtime.UpdateFrequency = UpdateFrequency.Update10;
-    Log("formation: joining " + leadName + ", " + Nav.Km(bd) + " away", true);
-    WriteStatus();
-}
-
-/// <summary>Every run: what came over the antenna. Leaders heard (for form to pick from), the state of the one this
-/// ship follows, and, leading, the ships that have joined or left.</summary>
-void Hear()
-{
-    if (formListen == null) return;
-    while (formListen.HasPendingMessage)
-    {
-        var m = formListen.AcceptMessage();
-        var f = (m.Data as string ?? "").Split('|');
-        if (f.Length < 21 || f[0] != "L" || m.Source == IGC.Me) continue;
-        var pos = Vec(f, 3);
-        Heard h;
-        if (!heard.TryGetValue(m.Source, out h)) { if (heard.Count >= 16) continue; heard[m.Source] = h = new Heard(); }
-        h.Name = f[2]; h.Pos = pos; h.Seen = time;
-        if (m.Source != leadId || !flying || mode != "form") continue;
-        // moved on by the message's age (the clock both blocks share: the server's), so a leader at 20 km/s isn't
-        // placed kilometres behind where it is
-        long ticks; long.TryParse(f[1], out ticks);
-        double lat = MathHelper.Clamp((DateTime.UtcNow.Ticks - ticks) / 1e7, 0, 2);
-        ldVel = Vec(f, 6); ldAcc = Vec(f, 9); ldDrive = Vec(f, 12); ldAxis = Vec(f, 15);
-        ldPos = pos + ldVel * lat + ldAcc * (lat * lat / 2); ldVel += ldAcc * lat;
-        ldSpacing = Math.Max(FormSpacingMin, Nav.D(f[18]));
-        int.TryParse(f[19], out ldFlag);
-        leadName = f[2]; ldSeen = time;
-        mySlot = 0;
-        string me = IGC.Me.ToString() + ":";
-        foreach (var e in f[20].Split(',')) if (e.StartsWith(me)) int.TryParse(e.Substring(me.Length), out mySlot);
-    }
-    var u = IGC.UnicastListener;
-    while (u.HasPendingMessage)
-    {
-        var m = u.AcceptMessage();
-        if (!leading || m.Tag != FormJoin) continue;
-        var f = (m.Data as string ?? "").Split('|');
-        Member mb;
-        if (f[0] == "Q")
-        {
-            if (members.TryGetValue(m.Source, out mb)) { Log("formation: " + mb.Name + " left", true); members.Remove(m.Source); lastStatus = null; }
-            continue;
-        }
-        if (f[0] != "J" || f.Length < 4) continue;
-        if (!members.TryGetValue(m.Source, out mb))
-        {
-            if (members.Count >= MaxMembers) continue;
-            // the lowest slot free
-            int slot = 1; bool taken = true;
-            while (taken) { taken = false; foreach (var x in members.Values) if (x.Slot == slot) { taken = true; slot++; break; } }
-            members[m.Source] = mb = new Member { Slot = slot };
-            Log("formation: " + f[1] + " joined, slot " + slot, true);
-            lastStatus = null;
-        }
-        mb.Name = f[1]; mb.Accel = Nav.D(f[2]); mb.Cap = Nav.D(f[3]); mb.Seen = time;
-    }
-}
-
-void Cast() { Cast(-1); }
-
-/// <summary>Leading: the pace (the slowest ship heard from), and twice a second this ship's state over the antenna.
-/// flag: -1 = as it is (0 on a route, 1 arrived, 3 anything else), 2 = the formation is over (sent at once).</summary>
-void Cast(int flag)
-{
-    // ships not heard from are dropped; the slowest of the rest sets the pace
-    gone.Clear(); fleetAccel = 0; fleetCap = 0;
-    foreach (var kv in members)
-    {
-        if (time - kv.Value.Seen > MemberTimeout) { gone.Add(kv.Key); continue; }
-        if (kv.Value.Accel > 0 && (fleetAccel <= 0 || kv.Value.Accel < fleetAccel)) fleetAccel = kv.Value.Accel;
-        if (kv.Value.Cap > 0 && (fleetCap <= 0 || kv.Value.Cap < fleetCap)) fleetCap = kv.Value.Cap;
-    }
-    foreach (var id in gone) { Log("formation: " + members[id].Name + " dropped (not heard for " + MemberTimeout.ToString("0") + " s)", true); members.Remove(id); lastStatus = null; }
-    if (flag < 0 && runs - castRun < 3) return;
-    castRun = runs;
-    var c = Controller();
-    if (c == null) { if (!Blocks()) return; c = Controller(); if (c == null) return; }
-    Vector3D p, v, a = Vector3D.Zero, d;
-    if (flying && curRun == runs) { p = curP; v = curV; a = curAcc; d = curDrive; }
-    else
-    {
-        // not under the autopilot this run (idle, or the pilot flying): as the ship is, no burn told
-        p = c.CenterOfMass; v = velocity.Update(p, c.GetShipVelocities().LinearVelocity, time);
-        d = drives.Count > 0 ? drives[0].WorldMatrix.Backward : c.WorldMatrix.Forward;
-        double mass = c.CalculateShipMass().PhysicalMass, thrust = 0;
-        foreach (var t in drives) if (t.IsWorking) thrust += t.MaxEffectiveThrust;
-        if (mass > 0 && thrust > 0 && fleetAccel > 0) fleetShare = Math.Min(1, fleetAccel * LeadShare / (thrust / mass));
-        else if (fleetAccel <= 0) fleetShare = 0;
-    }
-    // the formation's axis: the way the route runs from here (kept over the last 5 km), else the way the ship moves
-    if (flying && mode == "route" && idx < route.Count) { var to = route[idx].Pos - p; if (to.Length() > 5000) leadAxis = Vector3D.Normalize(to); }
-    else if (v.Length() > 50) leadAxis = Vector3D.Normalize(v);
-    if (flag < 0) flag = flying && mode == "route" ? 0 : state == "arrived" ? 1 : 3;
-    var sb = new StringBuilder("L|").Append(DateTime.UtcNow.Ticks).Append('|').Append(ShipName());
-    Put(sb, p, "0"); Put(sb, v, "0.00"); Put(sb, a, "0.000"); Put(sb, d, "0.0000"); Put(sb, leadAxis, "0.0000");
-    sb.Append('|').Append(N(formSpacing, "0")).Append('|').Append(flag).Append('|');
-    bool first = true;
-    foreach (var kv in members) { if (!first) sb.Append(','); first = false; sb.Append(kv.Key).Append(':').Append(kv.Value.Slot); }
-    IGC.SendBroadcastMessage(formTag, sb.ToString(), TransmissionDistance.AntennaRelay);
-}
 
 string ApMsg()
 {
@@ -774,39 +617,6 @@ void Fly()
             return;
         }
     }
-    else if (mode == "form")
-    {
-        // the leader hears from this ship every 2 s: its name, what its drives can do, its speed cap
-        if (time - helloAt > 2) { helloAt = time; IGC.SendUnicastMessage(leadId, FormJoin, "J|" + ShipName() + "|" + N(aFull, "0.000") + "|" + N(settings.MaxSpeed, "0")); }
-        double age = time - ldSeen;
-        if (ldFlag == 2 && age < LinkLost) { Release("override", leadName + " ended the formation: you have the controls", false); return; }
-        if (mySlot == 0 || ldSeen < 0)
-        {
-            // no slot yet: wait for the leader's answer
-            last = new Nav.Cmd { SpeedNow = v.Length() };
-            if (time - startedAt > 10 && !ldLost) { ldLost = true; msg = "No answer from " + leadName + ": is the antenna link up?"; Log(msg, true); }
-        }
-        else
-        {
-            bool lost = age > LinkLost;
-            if (lost != ldLost) { ldLost = lost; msg = lost ? "Link to " + leadName + " lost: flying on along its last course" : "Link to " + leadName + " back"; Log(msg, true); }
-            // where the leader is now: on from what it last said, its burn kept up for 3 s at most
-            double te = Math.Min(age, 3);
-            var tv = ldVel + ldAcc * te;
-            var tp = ldPos + ldVel * age + ldAcc * (te * age - te * te / 2) + Nav.Slot(ldAxis, mySlot, ldSpacing);
-            double cap = settings.MaxSpeed > 0 ? Math.Min(settings.MaxSpeed, routeMax) : routeMax;
-            last = Nav.Formation(p, v, g, drive, aFull, tp, tv, age < 3 ? ldAcc : Vector3D.Zero, ldDrive, cap * 0.98, apRoute, settings);
-            double off = Vector3D.Distance(p, tp);
-            last.Dist = last.Remaining = off;
-            if (ldFlag == 1 && !lost && off < Nav.FormReach && last.SpeedNow < 2)
-            {
-                bool still = tv.Length() < 2;
-                Release("arrived", "In slot " + mySlot + " beside " + leadName + " at its stop" + (still ? ": dampeners on" : ""), still);
-                return;
-            }
-            if (!lost) msg = "Slot " + mySlot + " on " + leadName + (off > Nav.FormReach ? ": " + Nav.Km(Math.Round(off / 100) * 100) + " off station" : ": on station");
-        }
-    }
     else if (mode != "route")
     {
         // FULL STOP: under DampenBelow the dampeners finish the stop (drives off, dampeners on, pilot has the ship)
@@ -818,12 +628,7 @@ void Fly()
     {
         double cap = settings.MaxSpeed > 0 ? Math.Min(settings.MaxSpeed, routeMax) : routeMax;
         KeepOffGround(c, g);
-        // leading a formation: no harder than LeadShare of what the slowest ship's drives can do (it keeps the rest
-        // to correct with), and no faster than the lowest speed cap
         double burnCap = thrustCap, stopCap = brakeCap;
-        fleetShare = leading && fleetAccel > 0 ? Math.Max(0.02, Math.Min(1, fleetAccel * LeadShare / aFull)) : 0;
-        if (fleetShare > 0) { burnCap = Math.Min(burnCap, fleetShare); stopCap = Math.Min(stopCap, fleetShare); }
-        if (leading && fleetCap > 0) cap = Math.Min(cap, fleetCap);
         settings.Clock = time;
         last = Nav.Steer(p, v, g, drive, aFull, burnCap, stopCap, route, idx, cap * 0.98, settings);
         if (last.Idx != idx) { idx = last.Idx; msg = idx < route.Count ? Heading(route[idx]) : ""; Log("point " + (idx + 1) + " of " + route.Count + ": " + msg, false); }
@@ -857,7 +662,6 @@ void Fly()
     float thr = Nav.Throttle(last.Throttle);
     foreach (var t in drives) t.ThrustOverridePercentage = thr;
     lastThr = thr;
-    curP = p; curV = v; curDrive = drive; curAcc = drive * (thr * aFull); curRun = runs; // what a formation is told
     foreach (var gy in gyros)
     {
         var local = Vector3D.TransformNormal(last.W, MatrixD.Transpose(gy.WorldMatrix));
@@ -866,8 +670,8 @@ void Fly()
     }
     if (++logRuns >= LogEvery) { logRuns = 0; Sample(c, v, drive, thr); }
     // a long coast on a route: nothing to steer or burn and nothing due for CoastQuiet s, so run at Update100 until
-    // then. Not while leading (the formation is told where this ship is every few runs) or in gravity
-    Pace(mode == "route" && !leading && thr == 0 && last.W == Vector3D.Zero && !settings.Kicking
+    // then. Not in gravity
+    Pace(mode == "route" && thr == 0 && last.W == Vector3D.Zero && !settings.Kicking
         && last.Quiet > CoastQuiet && g.LengthSquared() < 1e-6);
 }
 
@@ -957,18 +761,29 @@ void TakeOver(string why)
 void Release(string newState, string why, bool dampeners)
 {
     bool was = flying || paused;
-    if (flying && mode == "form" && leadId != 0) { try { IGC.SendUnicastMessage(leadId, FormJoin, "Q"); } catch { } } // the slot is free again
     flying = false; paused = false; handStart = -1; state = newState; msg = why; wasOver = false;
     foreach (var t in drives) t.ThrustOverridePercentage = 0f;
     foreach (var gy in gyros) { gy.Pitch = 0; gy.Yaw = 0; gy.Roll = 0; gy.GyroOverride = false; }
     if (dampeners && was) { var c = Controller(); if (c != null) c.DampenersOverride = true; }
-    Runtime.UpdateFrequency = leading ? UpdateFrequency.Update10 : UpdateFrequency.Update100;
+    Runtime.UpdateFrequency = UpdateFrequency.Update100;
     if (was) Log(newState + ": " + why, true);
     WriteStatus();
 }
 
-// No status is written to Custom Data: nothing reads it. The terminal readout (Echo) says what it is doing.
-void WriteStatus() { lastStatus = ""; }
+// The Status section of Custom Data: that this is the Route Autopilot, its state and the point it is flying to.
+// Written only when one of those changes (a state change or a point passed), never on a timer.
+string statusWas;
+void WriteStatus()
+{
+    lastStatus = "";
+    bool onRoute = flying && mode == "route";
+    string st = "script=Route Autopilot\nstate=" + (onRoute ? "flying" : paused ? "manual" : flying ? mode : state)
+        + "\npoint=" + (route.Count > 0 ? idx + 1 : 0) + "\npoints=" + route.Count;
+    if (st == statusWas) return;
+    statusWas = st;
+    Me.CustomData = Merge(Me.CustomData, StatusHeader + "\n" + st, StatusHeader);
+    lastCd = Me.CustomData;
+}
 
 static string Merge(string cd, string section, string header)
 {
@@ -1592,46 +1407,6 @@ public static class Nav
     }
     public const double MatchBand = 300, MatchLoose = 3;
 
-    /// <summary>
-    /// Formation: one guidance step holding a slot at tp that moves at tv and speeds up at ta (the leader's burn),
-    /// tdrive the way the leader's drives push. It is Steer flown in the slot's own frame, with the leader's burn as
-    /// a pull the other way (as gravity is), so a ship on station burns as the leader does and one off it corrects on
-    /// top of that. Never Arrived. With nothing to burn for, the drives turn the way the leader's face, so the ship
-    /// flips when the leader flips and is lined up for its next burn. Within 0.4 of FormReach of the slot it only
-    /// matches velocity. SpeedNow is the speed against the slot.
-    /// </summary>
-    public static Cmd Formation(Vector3D p, Vector3D v, Vector3D g, Vector3D drive, double aFull, Vector3D tp, Vector3D tv, Vector3D ta, Vector3D tdrive, double cap, List<Wp> one, Settings s)
-    {
-        one.Clear();
-        one.Add(new Wp { Pos = tp, Arrive = FormReach, Kind = "target", Name = "" });
-        s.ArriveSpeed = -1; // a slot is never arrived at
-        var cmd = Steer(p, v - tv, g - ta, drive, aFull, 1, 1, one, 0, Math.Max(100, cap - tv.Length()), s);
-        s.ArriveSpeed = 10;
-        if (cmd.Throttle <= 0 && cmd.W.LengthSquared() == 0 && tdrive.LengthSquared() > 0.5)
-        {
-            var want = Vector3D.Normalize(tdrive);
-            double angle = Math.Acos(MathHelper.Clamp(Vector3D.Dot(drive, want), -1, 1));
-            if (angle > 0.02) cmd.W = s.TurnAxis(drive, want, angle) * s.TurnCmd(angle);
-        }
-        return cmd;
-    }
-    public const double FormReach = 250;
-
-    /// <summary>
-    /// Where a formation slot lies from the leader: axis = the way the route runs. Slots 1, 2 are one spacing to the
-    /// right and left and half a spacing back, 3, 4 two out and one back, and so on (right = across the route, level
-    /// with the system's plane), so no two ships share a lane along the route.
-    /// </summary>
-    public static Vector3D Slot(Vector3D axis, int slot, double spacing)
-    {
-        if (slot < 1) slot = 1;
-        axis = axis.LengthSquared() > 0.5 ? Vector3D.Normalize(axis) : Vector3D.Forward;
-        var right = Vector3D.Cross(axis, Vector3D.Up);
-        if (right.LengthSquared() < 0.01) right = Vector3D.Cross(axis, Vector3D.Right);
-        right = Vector3D.Normalize(right);
-        int n = (slot + 1) / 2;
-        return right * ((slot % 2 == 1 ? 1 : -1) * n * spacing) - axis * (n * spacing * 0.5);
-    }
 
     /// <summary>Seconds ahead along a curve the ship aims.</summary>
     public const double LookTime = 15;

@@ -36,6 +36,12 @@ public sealed class MapSettings
     public int ShipIconSide = -1;
     /// <summary>Each ship keeps its own settings (a file per ship name); off: one set for all ships. Read from the main file only.</summary>
     public bool PerShip = true;
+    /// <summary>Flying a planned route by hand: the MANUAL line and the nose and aim markers.</summary>
+    public bool FlightCues = true;
+    /// <summary>While seated: the game's crosshair is replaced by the nose marker.</summary>
+    public bool HideCrosshair;
+    /// <summary>The MANUAL line: its centre across and its top down the screen (0..1), and its size (the markers' too).</summary>
+    public float HudX = 0.5f, HudY = 0.05f, HudSize = 1f;
     /// <summary>Ultra drawing quality: smooth-edged lines and circles, shapes on whole pixels, rounder curves.</summary>
     public bool Ultra = false;
     /// <summary>Picture-in-picture: the preview stays on screen in a corner while you fly (Alt+key; Q in the full map moves it).</summary>
@@ -118,6 +124,11 @@ public sealed class MapSettings
                     case "ShipIconFromShip": case "RealShipIcons": s.ShipIconFromShip = B(v, false); break;
                     case "ShipIconSide": { int side = (int)D(v, -1); s.ShipIconSide = side >= 0 && side <= 3 ? side : -1; break; }
                     case "PerShip": s.PerShip = B(v, true); break;
+                    case "FlightCues": s.FlightCues = B(v, true); break;
+                    case "HideCrosshair": s.HideCrosshair = B(v, false); break;
+                    case "HudX": s.HudX = Math.Max(0f, Math.Min(1f, (float)D(v, 0.5))); break;
+                    case "HudY": s.HudY = Math.Max(0f, Math.Min(0.95f, (float)D(v, 0.05))); break;
+                    case "HudSize": s.HudSize = Math.Max(0.6f, Math.Min(1.8f, (float)D(v, 1))); break;
                     case "Ultra": s.Ultra = B(v, false); break;
                     case "DefaultGridKm": s.DefaultGridKm = NearestGrid(D(v, DefaultGridDefault)); break;
                     case "KeepNavOpen": s.KeepNavOpen = B(v, true); break;
@@ -190,10 +201,10 @@ public sealed class MapSettings
     public void Save(string path)
     {
         var sb = new StringBuilder();
-        sb.AppendLine("# SDX2 Route Planner settings. Keys are Ctrl/Shift/Alt plus a game key name (M, F8, OemQuestion...), or None.");
+        sb.AppendLine("# Protogen Systems Map Companion Route Planner settings. Keys are Ctrl/Shift/Alt plus a game key name (M, F8, OemQuestion...), or None.");
         void L(string k, object v) => sb.Append(k).Append('=').AppendLine(Convert.ToString(v, CultureInfo.InvariantCulture));
         L("KeyMap", KeyMap); L("KeyPlan", KeyPlan); L("KeyPin", KeyPin); L("KeyCopy", KeyCopy); L("KeySettings", KeySettings); L("KeyPanel", KeyPanel); L("PanelRight", PanelRight);
-        L("OnlyInCockpit", OnlyInCockpit); L("FollowHeading", FollowHeading); L("ShipIconFromShip", ShipIconFromShip); L("ShipIconSide", ShipIconSide); L("PerShip", PerShip); L("Ultra", Ultra); L("DefaultGridKm", DefaultGridKm); L("ShowMapWithNav", ShowMapWithNav); L("KeepNavOpen", KeepNavOpen); L("PreviewLeft", PreviewLeft); L("PreviewSize", PreviewSize); L("Theme", Theme);
+        L("OnlyInCockpit", OnlyInCockpit); L("FollowHeading", FollowHeading); L("ShipIconFromShip", ShipIconFromShip); L("ShipIconSide", ShipIconSide); L("PerShip", PerShip); L("FlightCues", FlightCues); L("HideCrosshair", HideCrosshair); L("HudX", HudX); L("HudY", HudY); L("HudSize", HudSize); L("Ultra", Ultra); L("DefaultGridKm", DefaultGridKm); L("ShowMapWithNav", ShowMapWithNav); L("KeepNavOpen", KeepNavOpen); L("PreviewLeft", PreviewLeft); L("PreviewSize", PreviewSize); L("Theme", Theme);
         L("Pip", Pip); L("PipCorner", PipCorner); L("PipSize", PipSize); L("PipThirdPerson", PipThirdPerson); L("PipSpeedZoom", PipSpeedZoom);
         L("AvoidBodies", AvoidBodies); L("AvoidFields", AvoidFields); L("OffsetKm", OffsetKm);
         L("ApMaxSpeed", Limits.MaxSpeed); L("ApParabolic", Limits.Parabolic); L("ApThrustPct", Limits.ThrustPct);

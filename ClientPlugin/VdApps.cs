@@ -14,7 +14,7 @@ namespace SDX2_RoutePlanner;
 /// </summary>
 internal static class VdApps
 {
-    public const string Name = "SDX2 Route Planner";
+    public const string Name = "Protogen Systems Map Companion Route Planner";
     public const string InfoKey = "route.info";
     private static VirtualDisplaysApi api;
     private static readonly GameCanvas canvas = new GameCanvas();

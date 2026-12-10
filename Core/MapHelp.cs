@@ -39,7 +39,8 @@ public static class MapHelp
             "- Each point's name starts with how to take it. stop: come to rest there. through 1850: pass it at up to 1850 m/s, already turning for the next point (no number: as fast as the turn allows). within 2000: how close, in metres, counts as reached.\n" +
             "- A curved leg is listed as a few through points (Arc to ...) that keep its shape.\n" +
             "- Terms you can add by hand: cap 800 on a point (no faster than 800 m/s on the way to it); a clear 500 line (the most a turn may cut inside a through point, in metres); on a stop, wait 60 (stay 60 seconds) and face next, face ahead or face back (where the nose points before it flies on).\n" +
-            "- VIEW TEXT shows the list in a window before you copy it.\n" +
+            "- VIEW TEXT shows the list in a window, where you can edit it. Apply to route makes the edited list the route (and a map plugin draws it): add, delete or move GPS lines, change top, burn and brake, delete a detour's line to go straight past. " +
+            "stop on a waypoint, cap, wait, face and clear are kept and written back. Each point's speed and reach, and the planner's own points (detours, arcs), are written again from the plan.\n" +
             "- The text is the route from where your ship was when you copied. Move far and copy again. The planner does not look for asteroids: Flip and Burn's own warning is the one to watch."),
 
         ("WATER",

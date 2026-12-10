@@ -191,6 +191,7 @@ public class SystemMapSession : MySessionComponentBase
         WorldGate.Reset();
         PoiWatch.Reset();
         SidePreview.Reset();
+        PbRoute.Reset();
         RichHudCursor.Reset();
         Plugin.SaveSettings();
         base.UnloadData();

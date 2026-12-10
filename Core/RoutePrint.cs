@@ -32,14 +32,17 @@ public static class RoutePrint
     /// <summary>
     /// The flight list (see the class summary). A curved leg gives only the points needed to keep its shape
     /// (<see cref="CurveSlack"/>), each a "through" point. <paramref name="waterLitres"/>: NaN when not known.
+    /// <paramref name="terms"/>: terms the pilot wrote for a point, by its name ("stop cap 800 wait 60 face next"),
+    /// written back on its line; <paramref name="clear"/>: the pilot's clear line (NaN: none).
     /// </summary>
-    public static string GpsList(RoutePath p, double waterLitres = double.NaN, double thrust = 1, double brake = -1)
+    public static string GpsList(RoutePath p, double waterLitres = double.NaN, double thrust = 1, double brake = -1,
+        IDictionary<string, string> terms = null, double clear = double.NaN)
     {
         if (p == null) return "";
         if (!RouteExport.Parse(RouteExport.Build(p, 1, "load", thrust, brake), out var r)) return "";
         if (brake <= 0) brake = thrust;
         var sb = new StringBuilder();
-        sb.Append("# SDX2 Route Planner: route to ").Append(Name(p.TargetName)).Append('\n');
+        sb.Append("# Protogen Systems Map Companion Route Planner: route to ").Append(Name(p.TargetName)).Append('\n');
         sb.Append("# ").Append(Fmt.Dist(p.Distance)).Append("   ETA ").Append(double.IsNaN(p.Eta) ? "unknown" : Fmt.Time(p.Eta));
         if (!double.IsNaN(waterLitres) && waterLitres > 0) sb.Append("   water ").Append(RouteFuel.Volume(waterLitres));
         if (p.MaxAccel > 0) sb.Append("   accel ").Append((p.MaxAccel / 9.81).ToString("0.00", Inv)).Append(" g");
@@ -53,6 +56,7 @@ public static class RoutePrint
         sb.Append("top ").Append(Math.Floor(Math.Max(1, p.MaxSpeed)).ToString("0", Inv)).Append('\n');
         sb.Append("burn ").Append(Pct(thrust)).Append('\n');
         sb.Append("brake ").Append(Pct(brake)).Append('\n');
+        if (!double.IsNaN(clear) && clear > 0) sb.Append("clear ").Append(Math.Round(clear).ToString("0", Inv)).Append('\n');
 
         var keep = KeptPoints(r, p.Start, CurveSlack(p));
         int n = 0, leg = 0;
@@ -72,10 +76,16 @@ public static class RoutePrint
                 speed = l.ExitSpeed > 1 ? l.ExitSpeed : l.EndSpeed;
             }
             n++;
+            // what the pilot wrote for this point (not for the planner's own curve points)
+            string own = null;
+            if (terms != null && w.Kind != "curve") terms.TryGetValue(w.Name ?? "", out own);
+            bool stopHere = w.Kind == "target" || own == Stop || (own != null && own.StartsWith(Stop + " "));
+            if (own != null) own = own == Stop ? "" : own.StartsWith(Stop + " ") ? own.Substring(Stop.Length + 1) : own;
             var line = new StringBuilder("GPS:").Append(n).Append(' ');
-            if (w.Kind == "target") line.Append(Stop);
+            if (stopHere) line.Append(Stop);
             else { line.Append(Through); if (speed > 1) line.Append(' ').Append(Math.Floor(Math.Min(speed, p.MaxSpeed)).ToString("0", Inv)); }
             line.Append(' ').Append(Within).Append(' ').Append(Math.Round(w.Arrive).ToString("0", Inv));
+            if (!string.IsNullOrEmpty(own)) line.Append(' ').Append(own);
             line.Append(' ').Append(Name(w.Kind == "curve" && w.Name.StartsWith("Curving to ") ? "Arc to " + w.Name.Substring(11) : w.Name)).Append(':').Append(G(w.Pos.X)).Append(':').Append(G(w.Pos.Y)).Append(':').Append(G(w.Pos.Z)).Append(':');
             sb.Append(line).Append('\n');
         }

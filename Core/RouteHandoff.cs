@@ -1,3 +1,4 @@
+using System;
 using System.Collections.Generic;
 
 namespace SDX2_RoutePlanner;
@@ -19,7 +20,7 @@ public static class RouteHandoff
 {
     public const string Key = "Protogen.SystemMap.Route";
     public const int Version = 1;
-    public const string Owner = "SDX2 Route Planner";
+    public const string Owner = "Protogen Systems Map Companion Route Planner";
     public const int Waypoint = 0, Detour = 1, Flip = 2, Stop = 3, Bend = 4;
 
     /// <summary>The route from where the ship is now. Null when there is none.</summary>
@@ -54,5 +55,26 @@ public static class RouteHandoff
         }
         Point(stop, p.TargetName, Stop);
         return new object[] { Version, Owner, p.TargetName ?? "", line.ToArray(), points.ToArray(), stamp };
+    }
+
+    /// <summary>
+    /// A flight list being flown by the autopilot block, from where the ship is now: the line through the points
+    /// still ahead (<paramref name="next"/>: the one it is flying to, from 0), each a waypoint (through) or a stop.
+    /// Null with nothing ahead.
+    /// </summary>
+    public static object[] Build(IList<FlightList.Point> list, int next, V3 ship, long stamp)
+    {
+        if (list == null || list.Count == 0) return null;
+        next = Math.Max(0, Math.Min(next, list.Count - 1));
+        var line = new List<double> { ship.X, ship.Y, ship.Z };
+        var points = new List<object>();
+        for (int i = next; i < list.Count; i++)
+        {
+            var q = list[i];
+            line.Add(q.Pos.X); line.Add(q.Pos.Y); line.Add(q.Pos.Z);
+            bool stop = i == list.Count - 1 || !q.Through;
+            points.Add(new object[] { q.Pos.X, q.Pos.Y, q.Pos.Z, q.Name ?? "", stop ? Stop : Waypoint });
+        }
+        return new object[] { Version, Owner, list[list.Count - 1].Name ?? "", line.ToArray(), points.ToArray(), stamp };
     }
 }

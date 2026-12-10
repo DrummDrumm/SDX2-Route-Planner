@@ -127,7 +127,11 @@ internal static class SidePreview
     {
         if (now - handedAt < 1) return;
         handedAt = now;
-        var r = Path != null && Snap.HasShip && !PlayGuard.Blocked ? RouteHandoff.Build(Path, Snap.ShipPos, DateTime.UtcNow.Ticks, Tracker.Bends) : null;
+        // the list the autopilot block is flying comes first: that is where the ship is going
+        object[] r = null;
+        if (Snap.HasShip && !PlayGuard.Blocked)
+            r = PbRoute.Flying ? RouteHandoff.Build(PbRoute.List, PbRoute.Next, Snap.ShipPos, DateTime.UtcNow.Ticks)
+                : Path != null ? RouteHandoff.Build(Path, Snap.ShipPos, DateTime.UtcNow.Ticks, Tracker.Bends) : null;
         if (r == null) { ClearHandOff(); return; }
         try { AppDomain.CurrentDomain.SetData(RouteHandoff.Key, r); handed = true; } catch { }
     }
@@ -256,6 +260,7 @@ internal static class SidePreview
         else if (Snap.HasShip) Snap.RecordTrack(Snap.ShipPos, now, Path.Distance);
         CheckArrived();
         GravityWatch.Update(now, Snap);
+        PbRoute.Update(now);
         HandOff(now);
         // reached a detour: say what comes next
         if (Tracker.Next != lastNext)
@@ -406,7 +411,73 @@ internal static class SidePreview
     {
         var p = Path;
         if (p == null) return "";
-        return RoutePrint.GpsList(p, Snap.WaterUse, Limits.ThrustFraction(), Limits.BrakeFraction());
+        return RoutePrint.GpsList(p, Snap.WaterUse, Limits.ThrustFraction(), Limits.BrakeFraction(), pointTerms, clearTerm);
+    }
+
+    // what the pilot wrote in the plan's text that the planner only carries along: terms by point name, and the clear line
+    private static readonly Dictionary<string, string> pointTerms = new Dictionary<string, string>();
+    private static double clearTerm = double.NaN;
+
+    /// <summary>
+    /// The plan's text window, APPLY: the edited flight list becomes the route. <paramref name="original"/> is the
+    /// text the window started from. The limits, your waypoints, the destination and detours taken out change the
+    /// plan; stop on a waypoint, cap, wait, face and clear are kept and written back. Only the planner's own route
+    /// changes: nothing is written to any block, and Flip and Burn's pick is left alone.
+    /// </summary>
+    public static bool ApplyText(string original, string edited, out string note)
+    {
+        note = "";
+        if (PlayGuard.Blocked) { note = Paused; return false; }
+        if (Path == null || !Snap.HasShip) { note = "No route to change: pick a destination first."; return false; }
+        var e = FlightList.Plan(original, edited, Path, Tracker.TargetName, Tracker.Target);
+        if (!e.Ok) { note = e.Error; return false; }
+
+        var said = new List<string>();
+        var lim = Limits;
+        if (!double.IsNaN(e.Top)) { lim.MaxSpeed = Math.Max(0, Math.Floor(e.Top)); said.Add("top speed"); }
+        if (!double.IsNaN(e.Burn)) { lim.ThrustPct = Math.Max(RouteLimits.MinThrustPct, Math.Min(100, e.Burn)); said.Add("burn"); }
+        if (!double.IsNaN(e.Brake)) { lim.BrakePct = Math.Max(RouteLimits.MinThrustPct, Math.Min(100, e.Brake)); said.Add("brake"); }
+        Tracker.AccelScale = lim.ThrustFraction(); Tracker.BrakeScale = lim.BrakeFraction(); Tracker.SpeedCap = lim.MaxSpeed;
+
+        int gone = 0;
+        foreach (var d in e.DetoursRemoved) if (RemoveDetourNear(d, out _)) gone++;
+        if (gone > 0) said.Add(gone == 1 ? "a detour removed" : gone + " detours removed");
+
+        string warning = "";
+        int n = e.Stops.Count;
+        CurrentStops(out var have, out var haveNames);
+        bool same = have.Length == n;
+        for (int i = 0; same && i < n; i++)
+            same = haveNames[i] == e.Stops[i].Name && V3.Distance(new V3(have[i].X, have[i].Y, have[i].Z), e.Stops[i].Pos) < 1;
+        if (!same)
+        {
+            if (e.DestinationKept)
+            {
+                // the destination stays as it is (a pick in Flip and Burn's list stays that pick): only your waypoints change
+                Tracker.UserPoints.Clear();
+                for (int i = 0; i < n - 1; i++)
+                    if (!Tracker.AddUser(e.Stops[i].Name, e.Stops[i].Pos)) warning += " " + e.Stops[i].Name + " was left out (it's at the same place as another stop).";
+                Tracker.Replan(Snap.ShipPos);
+            }
+            else
+            {
+                var stops = new VRageMath.Vector3D[n]; var names = new string[n];
+                for (int i = 0; i < n; i++) { stops[i] = new VRageMath.Vector3D(e.Stops[i].Pos.X, e.Stops[i].Pos.Y, e.Stops[i].Pos.Z); names[i] = e.Stops[i].Name; }
+                if (!PlanStops("", stops, names, out string w, false)) { note = w; return false; }
+                if (!string.IsNullOrEmpty(w)) warning += " " + w;
+            }
+            said.Add(n == 1 ? "1 stop" : n + " stops");
+        }
+        bool termsWere = pointTerms.Count > 0 || !double.IsNaN(clearTerm);
+        pointTerms.Clear();
+        foreach (var kv in e.Terms) pointTerms[kv.Key] = kv.Value;
+        clearTerm = e.Clear;
+        if (pointTerms.Count > 0 || !double.IsNaN(clearTerm) || termsWere) said.Add("terms");
+        nextRoute = 0;
+        PublishNow();
+        Plugin.SaveSettings();
+        note = (said.Count == 0 ? "Nothing to change: the route is as the text says." : "Route changed: " + string.Join(", ", said) + ".") + warning;
+        return true;
     }
 
     /// <summary>
@@ -715,6 +786,7 @@ internal static class SidePreview
     private static void DropRoute()
     {
         ownName = null; ownTarget = null;
+        pointTerms.Clear(); clearTerm = double.NaN;
         Tracker.Cancel(fnbName, fnbPos);
         Snap.FnbTargetName = fnbName; Snap.FnbTarget = fnbPos;
         routePanel = adding = false;
@@ -896,6 +968,134 @@ internal static class SidePreview
 
     private static Box panelBox; // the route panel this frame
 
+    /// <summary>
+    /// Flying by hand: your nose's marker and where to point it to burn onto the route's line (or brake along it, or
+    /// correct a drift while coasting), projected through the game's camera. Drawing only.
+    /// </summary>
+    private static bool DrawBurnGuide(RoutePath path, float sw, float sh, float px)
+    {
+        var cam = Sandbox.Game.World.MySector.MainCamera;
+        if (cam == null || path.Legs.Count == 0) return false;
+        var real = BurnGuide.HandLeg(path); // ends where the route stops, not on a world's centre
+        var leg = BurnGuide.Padded(real, Snap.ShipPos, Snap.ShipVel); // with a pilot's slack
+        var phase = BurnGuide.PhaseOf(leg);
+        int n = path.Next;
+        var from = n > 0 && n - 1 < path.Waypoints.Count ? path.Waypoints[n - 1].Pos : Tracker.PlanFrom;
+        var to = n < path.Waypoints.Count ? path.Waypoints[n].Pos : path.Target;
+        double accel = phase == BurnGuide.Phase.Brake && leg.BrakeAccel > 0 ? leg.BrakeAccel : leg.MaxAccel;
+        var aim = BurnGuide.Aim(from, to, Snap.ShipPos, Snap.ShipVel, accel, phase);
+        if (aim.LengthSq < 0.5) return false;
+        var proj = cam.ProjectionMatrix;
+        float margin = px * 2.5f, foot = sh * 0.21f; // edge marks stay above the game's toolbar and gauges
+        BurnGuide.Project(ToCam(cam, Snap.ShipFwd), proj.M11, proj.M22, sw, sh, margin, out float nx, out float ny, out bool noseOn);
+        BurnGuide.Project(ToCam(cam, aim), proj.M11, proj.M22, sw, sh, margin, foot, out float ax, out float ay, out bool aimOn);
+        string after = n < path.Waypoints.Count ? (n + 1 < path.Waypoints.Count ? path.Waypoints[n + 1].Name : path.TargetName) : null;
+        // how hard to thrust, and where the ship stops against the point at the slowing it has now
+        var toPoint = real.Target - Snap.ShipPos;
+        double dist = toPoint.Length, closing = dist > 1 ? Snap.ShipVel.Dot(toPoint) / dist : 0;
+        double decel = Decel(closing);
+        double pct = BurnGuide.ThrustPct(phase, leg.MaxAccel, Snap.MaxAccel, dist, closing, real.EndSpeed);
+        double err = BurnGuide.StopError(phase, dist, closing, real.EndSpeed, decel, Snap.MaxAccel);
+        string stop = BurnGuide.StopText(phase, err, dist);
+        bool bad = !double.IsNaN(err) && (err > 0 || phase != BurnGuide.Phase.Brake) && stop != null && !stop.StartsWith("stops");
+        // where the nose goes at the next change (the flip, or the turn onto the next leg)
+        V3? afterPos = n < path.Waypoints.Count ? (n + 1 < path.Waypoints.Count ? path.Waypoints[n + 1].Pos : path.Target) : (V3?)null;
+        var nextAim = BurnGuide.NextAim(leg, phase, from, to, afterPos, out string nextLabel);
+        bool hasNext = nextLabel != null && nextAim.LengthSq > 0.5;
+        double inT = !hasNext || !leg.HasBurnPlan ? double.NaN : nextLabel == "TURN" ? leg.Eta
+            : phase == BurnGuide.Phase.Coast ? leg.CoastTime : leg.BurnTime + leg.CoastTime;
+        string nextWhen = double.IsNaN(inT) || leg.TooFastToStop ? null : Fmt.Time(inT);
+        double angle = BurnGuide.Angle(Snap.ShipFwd, aim);
+        string nextText = BurnGuide.Next(leg, phase, after);
+        // the markers, for Protogen Systems Camera Overlays to draw; while it does, they are not drawn here
+        var f = Snap.ShipFwd;
+        AppDomain.CurrentDomain.SetData(CuesKey, new object[]
+        {
+            1, RouteHandoff.Owner, DateTime.UtcNow.Ticks,
+            new[] { f.X, f.Y, f.Z }, new[] { aim.X, aim.Y, aim.Z }, phase.ToString(), angle, nextText, pct, stop, bad,
+            hasNext ? new[] { nextAim.X, nextAim.Y, nextAim.Z } : null, hasNext ? nextLabel : null, nextWhen,
+        });
+        cuesSet = true;
+        if (CuesTaken()) return true;
+        if (hasNext)
+        {
+            BurnGuide.Project(ToCam(cam, nextAim), proj.M11, proj.M22, sw, sh, margin, foot, out float qx, out float qy, out bool qOn);
+            BurnGuide.DrawNext(canvas, px, qx, qy, qOn, nx, ny, nextLabel, nextWhen);
+        }
+        BurnGuide.Draw(canvas, px, nx, ny, noseOn, ax, ay, aimOn, phase, angle, nextText, pct, stop, bad);
+        return noseOn;
+    }
+
+    /// <summary>
+    /// The nose and aim markers handed to Protogen Systems Camera Overlays (AppDomain data, version 1), set each
+    /// frame they apply and null otherwise: { 1, owner, UTC ticks, nose xyz, aim xyz, phase (Burn | Coast | Brake |
+    /// None), degrees between them, the next step's text, thrust % (NaN: none), where it stops (text or null), that
+    /// text is a warning, the next aim xyz or null, its label (FLIP | TURN | ...) or null, the time to it or null }.
+    /// Directions are world unit vectors. A plugin that draws them sets <see cref="CuesTakenKey"/> to
+    /// DateTime.UtcNow.Ticks each frame it does; while that is under a second old they are not drawn here.
+    /// </summary>
+    public const string CuesKey = "Protogen.RoutePlanner.Cues", CuesTakenKey = "Protogen.RoutePlanner.Cues.DrawnBy";
+    private static bool cuesSet;
+
+    private static bool CuesTaken()
+    {
+        try { return AppDomain.CurrentDomain.GetData(CuesTakenKey) is long t && DateTime.UtcNow.Ticks - t < TimeSpan.TicksPerSecond && DateTime.UtcNow.Ticks >= t; }
+        catch { return false; }
+    }
+
+    private static void ClearCues() { if (cuesSet) { cuesSet = false; AppDomain.CurrentDomain.SetData(CuesKey, null); } }
+
+    /// <summary>The game's crosshair is hidden for the nose marker (the setting, in a seat).</summary>
+    public static bool CrosshairHidden => Plugin.Settings.HideCrosshair && Snap.InCockpit && Snap.HasShip && !(PlayGuard.Blocked && !PlayGuard.ViewOnly) && WorldGate.Active;
+
+    /// <summary>The nose marker on its own, where the crosshair was hidden (no route flown by hand).</summary>
+    private static void DrawNose(float sw, float sh, float px)
+    {
+        var cam = Sandbox.Game.World.MySector.MainCamera;
+        if (cam == null) return;
+        var proj = cam.ProjectionMatrix;
+        BurnGuide.Project(ToCam(cam, Snap.ShipFwd), proj.M11, proj.M22, sw, sh, px * 2.5f, out float nx, out float ny, out bool on);
+        if (on) BurnGuide.Nose(canvas, px, nx, ny);
+    }
+
+    private static double lastClosing = double.NaN, lastClosingAt, decelSmooth;
+
+    /// <summary>How hard the ship slows toward the point now (m/s2, + slowing), smoothed over about a second.</summary>
+    private static double Decel(double closing)
+    {
+        double now = Plugin.Now, dt = now - lastClosingAt;
+        if (double.IsNaN(lastClosing) || dt > 2 || dt < 0) { lastClosing = closing; lastClosingAt = now; decelSmooth = 0; return 0; }
+        if (dt < 0.2) return decelSmooth;
+        double d = (lastClosing - closing) / dt;
+        decelSmooth += (d - decelSmooth) * Math.Min(1, dt / 1.0);
+        lastClosing = closing; lastClosingAt = now;
+        return decelSmooth;
+    }
+
+    /// <summary>A world direction in the camera's frame (x right, y up, looking down -z).</summary>
+    private static V3 ToCam(VRage.Game.Utils.MyCamera cam, V3 d)
+    {
+        var v = VRageMath.Vector3D.TransformNormal(new VRageMath.Vector3D(d.X, d.Y, d.Z), cam.ViewMatrix);
+        return new V3(v.X, v.Y, v.Z);
+    }
+
+    /// <summary>The flight cues for a route flown by hand: the MANUAL line and the nose and aim markers.</summary>
+    private static bool DrawCues(RoutePath path, float sw, float sh, float px)
+    {
+        var hs = Plugin.Settings;
+        int n = path.Next;
+        bool last = n >= path.Waypoints.Count;
+        string nextName = last ? path.TargetName : path.Waypoints[n].Name;
+        var nextPos = last ? path.Target : path.Waypoints[n].User ? path.Waypoints[n].Pick : path.Waypoints[n].Pos;
+        string afterName = last ? null : n + 1 < path.Waypoints.Count ? path.Waypoints[n + 1].Name : path.TargetName;
+        var afterPos = last ? path.Target : n + 1 < path.Waypoints.Count ? path.Waypoints[n + 1].Pos : path.Target;
+        string text = ManualGuide.Text(path.TargetName, n, path.Waypoints.Count + 1, nextName, nextPos, afterName, afterPos,
+            Snap.ShipPos, Snap.ShipVel, path.Distance, path.Eta, Snap.FnbTargetName, out string sub);
+        ManualGuide.Line(canvas, sw, sh * hs.HudY, px * 0.9f * hs.HudSize, text, sub, sw * hs.HudX, sh);
+        BurnGuide.LastTab = default;
+        return DrawBurnGuide(path, sw, sh, px * hs.HudSize);
+    }
+
     private static void DrawAll(double now, double dt)
     {
         var full = MyGuiManager.GetFullscreenRectangle();
@@ -913,6 +1113,12 @@ internal static class SidePreview
         ui.Pad(padCaptured ? padMove : PanelUi.PadDir.None, padCaptured && GamePad.ADown);
         if (navOpen) panelsDrawn = now;
 
+        // flying the planned route by hand: the cues (not under the list, nor while the autopilot block flies)
+        bool noseDrawn = false, cues = path != null && Snap.HasShip && !navOpen && Plugin.Settings.FlightCues && !PbRoute.Flying;
+        bool hadCues = cuesSet; cuesSet = false;
+        if (cues) noseDrawn = DrawCues(path, sw, sh, px);
+        if (hadCues && !cuesSet) { cuesSet = true; ClearCues(); }
+        if (!noseDrawn && CrosshairHidden && !navOpen) DrawNose(sw, sh, px * Plugin.Settings.HudSize);
 
         if (PlayGuard.Blocked) return; // AFK: no prompts or buttons
         var list = SideLayout.FnbList(sw, sh);

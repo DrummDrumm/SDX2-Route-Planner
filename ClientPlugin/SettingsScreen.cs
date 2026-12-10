@@ -133,7 +133,7 @@ internal sealed class SettingsScreen : MyGuiScreenBase
         layoutPreview = null;
         capturing = null; captureButton = null;
         var s = Plugin.Settings;
-        var caption = AddCaption("SDX2 Route Planner settings");
+        var caption = AddCaption("Protogen Systems Map Companion Route Planner settings");
         float top = caption.Position.Y + caption.Size.Y / 2 + 0.02f;
 
         // ---- tabs
@@ -263,6 +263,11 @@ internal sealed class SettingsScreen : MyGuiScreenBase
     {
         Column(leftL, leftC, top);
         Section("ROUTE");
+        Check("Flight cues", "With a route planned and Flip and Burn's list closed: a line saying which point you are flying to, and markers for your nose and where to point it to burn, coast or brake along the route.", s.FlightCues, v => s.FlightCues = v);
+        Check("Nose marker for the crosshair", "While seated: replace the game's crosshair with the nose marker.", s.HideCrosshair, v => s.HideCrosshair = v);
+        Slider("Manual line across", s.HudX, 0f, 1f, v => s.HudX = v, v => (v * 100).ToString("0", CultureInfo.InvariantCulture) + "%");
+        Slider("Manual line down", s.HudY, 0f, 0.95f, v => s.HudY = v, v => (v * 100).ToString("0", CultureInfo.InvariantCulture) + "%");
+        Slider("Manual line size", s.HudSize, 0.6f, 1.8f, v => s.HudSize = v, v => v.ToString("0.00", CultureInfo.InvariantCulture) + "x", "The line's size, and the nose and aim markers'.");
         Check("Detours round worlds", "Bend the route round planets and moons in the way .", s.AvoidBodies, v => { s.AvoidBodies = v; Replan(); });
         Check("Keep out of asteroid fields", "Also go over or under the Belt and round the Trojans and Greeks, unless the route starts or ends in them.", s.AvoidFields, v => { s.AvoidFields = v; Replan(); });
         Slider("Offset", (float)s.OffsetKm, 0.5f, 20, v => { s.OffsetKm = Math.Round(v * 2) / 2; RouteExport.Offset = s.OffsetKm * 1000; Replan(); },

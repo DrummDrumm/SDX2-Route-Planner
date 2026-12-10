@@ -1212,7 +1212,7 @@ internal static class Program
         var lines = new List<string>(gps.Split(new[] { '\n' }, StringSplitOptions.RemoveEmptyEntries));
         var gl = lines.FindAll(l => l.StartsWith("GPS:"));
         int plain = r.Points.FindAll(w => w.Kind != "curve").Count;
-        Check(lines[0] == "# SDX2 Route Planner: route to Dock  Alpha" && lines.TrueForAll(l => l.StartsWith("#") || l.StartsWith("GPS:") || l.StartsWith("top ") || l.StartsWith("burn ") || l.StartsWith("brake ")), "print: the list is comment lines, three settings and GPS lines only (" + lines[0] + ")");
+        Check(lines[0] == "# Protogen Systems Map Companion Route Planner: route to Dock  Alpha" && lines.TrueForAll(l => l.StartsWith("#") || l.StartsWith("GPS:") || l.StartsWith("top ") || l.StartsWith("burn ") || l.StartsWith("brake ")), "print: the list is comment lines, three settings and GPS lines only (" + lines[0] + ")");
         Check(gl.Count >= plain && gl.Count >= 2 && gl[gl.Count - 1].Contains(" stop within 500 ") && gl.FindAll(l => l.Contains(" stop ")).Count == 1 && gl.FindAll(l => l.Contains(" through ")).Count == gl.Count - 1, "print: every point is taken through but the last, the stop (" + gl.Count + ")");
         Check(lines.Contains("top 20000") && lines.Contains("burn 60") && lines.Contains("brake 80"), "print: top speed and the thrust shares as plain setting lines");
         bool form = true; int nth = 0;
@@ -1228,6 +1228,51 @@ internal static class Program
         Check(gl.Exists(l => l.Contains("Rally point") && l.Contains(" through ") && l.Contains(" within ")) && gps.Contains("water "), "print: your waypoint is a through point with its reach, and the water is in the list");
         Check(RoutePrint.GpsList(null) == "" && !gps.Contains("[") && !gps.Contains("command=") && !gps.Contains("wp="), "print: no route, no text; and nothing of a script's format in the list");
         File.WriteAllText(Path.Combine(outDir, "example-plan-gps.txt"), gps);
+
+        // ---- the list read back, and an edited list turned into changes to the route
+        var fl = FlightList.Parse(gps);
+        Check(fl.Error == null && fl.Top == 20000 && fl.Burn == 60 && fl.Brake == 80 && double.IsNaN(fl.Clear) && fl.Points.Count == gl.Count, "edit: the planner's own list reads back (" + fl.Points.Count + " points)");
+        Check(fl.Points[fl.Points.Count - 1].Stop && fl.Points[fl.Points.Count - 1].Name == "Dock Alpha" && fl.Points.Exists(q => q.Name == "Rally point" && !q.Stop), "edit: names and stop / through are read");
+        var hand = FlightList.Parse("top 500\nclear 300\nGPS:1 through 80 within 200 cap 40 Gate A:1:2:3:\nGPS:stop wait 2m face back Dock:10:20.5:-30:#FF00FF:\n");
+        Check(hand.Error == null && hand.Clear == 300 && hand.Points.Count == 2 && hand.Points[0].Name == "Gate A" && hand.Points[0].Terms == "cap 40"
+            && hand.Points[1].Stop && hand.Points[1].Terms == "wait 2m face back" && hand.Points[1].Name == "Dock" && hand.Points[1].Pos.Z == -30, "edit: a hand-written list with cap, wait, face and clear");
+        Check(FlightList.Parse("top fast\n").Error == "Line 1: top needs a number" && FlightList.Parse("fly there\n").Error.StartsWith("Line 1:") && FlightList.Parse("GPS:A:1:2:\n").Error != null, "edit: what can't be read is named by its line");
+
+        var same = FlightList.Plan(gps, gps, p, t.TargetName, t.Target);
+        Check(same.Ok && same.DestinationKept && same.Stops.Count == 2 && same.Stops[0].Name == "Rally point" && V3.Distance(same.Stops[0].Pos, t.UserPoints[0].Pos) < 1
+            && same.Stops[1].Name == "Dock: Alpha" && V3.Distance(same.Stops[1].Pos, dest) < 1 && double.IsNaN(same.Top) && same.DetoursRemoved.Count == 0 && same.Terms.Count == 0,
+            "edit: the list unchanged changes nothing (your waypoint and the destination itself, not the stop short of it)");
+
+        string rally = gl.Find(l => l.Contains("Rally point"));
+        string stopLine = gl[gl.Count - 1];
+        // limits, a term on the waypoint, a new point before the stop
+        string ed1 = gps.Replace("top 20000", "top 12000").Replace("burn 60", "burn 45")
+            .Replace(rally, rally.Replace(" Rally point", " cap 900 Rally point").Replace("through", "stop wait 30 through"))
+            .Replace(stopLine, "GPS:Gate:1000:2000:3000:\n" + stopLine);
+        var e1 = FlightList.Plan(gps, ed1, p, t.TargetName, t.Target);
+        Check(e1.Ok && e1.Top == 12000 && e1.Burn == 45 && double.IsNaN(e1.Brake) && e1.DestinationKept && e1.Stops.Count == 3 && e1.Stops[1].Name == "Gate" && e1.Stops[1].Pos.X == 1000,
+            "edit: new limits and a new point before the stop (" + e1.Error + ")");
+        Check(e1.Terms.TryGetValue("Rally point", out var rt) && rt == "stop wait 30 cap 900" && e1.Terms.Count == 1, "edit: stop, wait and cap on a waypoint are kept (" + rt + ")");
+        string back = RoutePrint.GpsList(p, 125000, 0.6, 0.8, e1.Terms, 250);
+        Check(back.Contains("\nclear 250\n") && back.Contains(" stop within ") && System.Text.RegularExpressions.Regex.IsMatch(back, @"GPS:\d+ stop within \d+ wait 30 cap 900 Rally point:"), "edit: the kept terms are written back on the point's line");
+        var again = FlightList.Plan(back, back, p, t.TargetName, t.Target);
+        Check(again.Ok && again.Terms.TryGetValue("Rally point", out var rt2) && rt2 == "stop wait 30 cap 900" && again.Clear == 250, "edit: and read again from that text");
+
+        // the waypoint's line deleted, a new last line: a new destination
+        string ed2 = gps.Replace(rally + "\n", "") + "GPS:stop face ahead New dock:5:6:7:\n";
+        var e2 = FlightList.Plan(gps, ed2, p, t.TargetName, t.Target);
+        Check(e2.Ok && !e2.DestinationKept && e2.Stops.Count == 2 && e2.Stops[0].Name == "Dock: Alpha" && e2.Stops[1].Name == "New dock" && e2.Terms["New dock"] == "face ahead",
+            "edit: a line after the stop is the new destination, the old one a waypoint");
+        var det = gl.FindAll(l => l.Contains("Detour "));
+        if (det.Count > 0)
+        {
+            var e3 = FlightList.Plan(gps, gps.Replace(det[0] + "\n", ""), p, t.TargetName, t.Target);
+            Check(e3.Ok && e3.DetoursRemoved.Count == 1 && e3.Stops.Count == 2, "edit: a detour's line deleted removes that detour");
+        }
+        string noName = gps.Replace(stopLine, "GPS:1:2:3:4:\n" + stopLine);
+        var e4 = FlightList.Plan(gps, noName, p, t.TargetName, t.Target);
+        Check(e4.Ok && e4.Stops.Count == 3, "edit: a point with no name gets one (" + (e4.Ok ? e4.Stops[1].Name : e4.Error) + ")");
+        Check(!FlightList.Plan(gps, "top 5\n", p, t.TargetName, t.Target).Ok && !FlightList.Plan(gps, gps + "nonsense\n", p, t.TargetName, t.Target).Ok, "edit: no GPS line, or a line that can't be read: nothing is changed");
         // the route as handed to the System Map to draw
         {
             var ship = from + new V3(1000, 0, 0);
@@ -1235,7 +1280,7 @@ internal static class Program
             var line = (double[])h[3]; var pts = (object[])h[4];
             var stopAt = RouteExport.StopPoint(p, out _);
             var first = (object[])pts[0]; var lastPt = (object[])pts[pts.Length - 1];
-            Check(h.Length == 6 && (int)h[0] == 1 && (string)h[1] == "SDX2 Route Planner" && (string)h[2] == p.TargetName && (long)h[5] == 123456789L, "hand-off: version, owner, title and stamp");
+            Check(h.Length == 6 && (int)h[0] == 1 && (string)h[1] == "Protogen Systems Map Companion Route Planner" && (string)h[2] == p.TargetName && (long)h[5] == 123456789L, "hand-off: version, owner, title and stamp");
             Check(line.Length % 3 == 0 && line.Length >= 9 && line[0] == ship.X && line[1] == ship.Y && line[2] == ship.Z
                   && V3.Distance(new V3(line[line.Length - 3], line[line.Length - 2], line[line.Length - 1]), stopAt) < 0.01, "hand-off: the line runs from the ship to the stop (" + line.Length / 3 + " points)");
             Check((string)first[3] == "Rally point" && (int)first[4] == RouteHandoff.Waypoint && (int)lastPt[4] == RouteHandoff.Stop && (string)lastPt[3] == p.TargetName
