@@ -1287,6 +1287,61 @@ internal static class Program
                   && first.Length == 5 && first[0] is double, "hand-off: your waypoint first, the stop last, primitives only");
             Check(RouteHandoff.Build(null, ship, 1) == null, "hand-off: no route, nothing handed");
         }
+        // the flight list the autopilot block flies, as pbRead from its Custom Data and handed to the map
+        {
+            string cd = "top 5000\nGPS:through Old top:1:2:3:\n[Nav Config]\nMaxSpeed=3\n[Nav Flight List]\nburn 80\nGPS:through A:1000:0:0:\nGPS:stop wait 30 B:2000:0:0:\nGPS:C:3000:500:0:\n"
+                + "[Nav Log]\nGPS:not a point:9:9:9:\n[Nav Status]\nscript=Route Autopilot\nstate=flying\npoint=2\npoints=4\n";
+            var pbRead = FlightList.Parse(FlightList.Section(cd));
+            Check(pbRead.Error == null && pbRead.Points.Count == 4 && pbRead.Points[0].Name == "Old top" && pbRead.Points[3].Name == "C" && pbRead.Top == 5000 && pbRead.Burn == 80,
+                "block: the list is the lines above any tag and under the Flight List tag, nothing from the config or the log (" + pbRead.Error + ", " + pbRead.Points.Count + ")");
+            Check(pbRead.Points[1].Through && !pbRead.Points[1].Stop && pbRead.Points[2].Stop && !pbRead.Points[2].Through && !pbRead.Points[3].Through, "block: through and stop are told apart");
+            Check(FlightList.Status(cd, out string pbSt, out int pbPt) && pbSt == "flying" && pbPt == 2, "block: the script's status is pbRead (" + pbSt + ", " + pbPt + ")");
+            Check(!FlightList.Status("[Other Status]\nscript=Something else\nstate=flying\npoint=1\n", out _, out _) && !FlightList.Status("GPS:A:1:2:3:\n", out _, out _) && !FlightList.Status(null, out _, out _),
+                "block: another script's status, or none, is not ours");
+            Check(FlightList.Parse(FlightList.Section("[Flight List]\nGPS:A:1:2:3:\n")).Points.Count == 1, "block: the plain [Flight List] tag is pbRead too");
+            var pbShip = new V3(-500, 0, 0);
+            var pbH = RouteHandoff.Build(pbRead.Points, 1, pbShip, 77L);
+            var pbLine = (double[])pbH[3]; var pbPts = (object[])pbH[4];
+            Check((int)pbH[0] == 1 && (string)pbH[2] == "C" && (long)pbH[5] == 77L && pbLine.Length == 12 && pbLine[0] == -500 && pbLine[3] == 1000 && pbLine[9] == 3000,
+                "block hand-off: the line runs from the ship through the points still ahead (" + pbLine.Length / 3 + ")");
+            Check(pbPts.Length == 3 && (int)((object[])pbPts[0])[4] == RouteHandoff.Waypoint && (string)((object[])pbPts[0])[3] == "A"
+                && (int)((object[])pbPts[1])[4] == RouteHandoff.Stop && (int)((object[])pbPts[2])[4] == RouteHandoff.Stop, "block hand-off: through points are waypoints, the rest stops");
+            Check(((object[])RouteHandoff.Build(pbRead.Points, 99, pbShip, 1)[4]).Length == 1 && RouteHandoff.Build(new System.Collections.Generic.List<FlightList.Point>(), 0, pbShip, 1) == null,
+                "block hand-off: a point past the end is the last one; an empty list hands nothing");
+        }
+        // flying by hand: the MANUAL line and the heads-up before a turn
+        {
+            Check(Math.Abs(ManualGuide.TurnAngle(V3.Zero, new V3(100e3, 0, 0), new V3(100e3, 100e3, 0)) - 90) < 0.01, "manual: turn angle");
+            Check(double.IsNaN(ManualGuide.TimeTo(V3.Zero, new V3(-500, 0, 0), new V3(100e3, 0, 0))), "manual: no time when moving away");
+            string mt = ManualGuide.Text("Hygeia", 1, 3, "Waypoint 2", new V3(100e3, 0, 0), "Hygeia", new V3(100e3, 900e3, 0),
+                new V3(90e3, 0, 0), new V3(500, 0, 0), 910e3, 1800, "Waypoint 2", out string ms);
+            Check(mt.Contains("point 2 of 3") && ms.StartsWith("Turn 90") && ms.Contains("in 20 s"), "manual: turn heads-up 20 s out (" + ms + ")");
+            ManualGuide.Text("Hygeia", 1, 3, "Waypoint 2", new V3(100e3, 0, 0), "Hygeia", new V3(100e3, 900e3, 0),
+                new V3(0, 0, 0), new V3(500, 0, 0), 1000e3, 1800, "Waypoint 2", out ms);
+            Check(ms.StartsWith("Flip and Burn's box: Waypoint 2"), "manual: no heads-up far out (" + ms + ")");
+            ManualGuide.Text("Hygeia", 1, 3, "Waypoint 2", new V3(100e3, 0, 0), "Hygeia", new V3(100e3, 900e3, 0),
+                new V3(90e3, 0, 0), new V3(500, 0, 0), 910e3, 1800, "Somewhere", out ms);
+            Check(ms == "Pick \"Waypoint 2\" in N", "manual: asks for the pick when F&B points elsewhere");
+        }
+        // burn guide: on the line, burn along it; off it, tilt back toward it; brake points back along it
+        {
+            var a0 = BurnGuide.Aim(V3.Zero, new V3(1e9, 0, 0), new V3(1e6, 0, 0), new V3(1000, 0, 0), 10, BurnGuide.Phase.Burn);
+            Check(BurnGuide.Angle(a0, new V3(1, 0, 0)) < 0.01, "burn guide: on the line, along it");
+            var a1 = BurnGuide.Aim(V3.Zero, new V3(1e9, 0, 0), new V3(1e6, 50e3, 0), new V3(1000, 0, 0), 10, BurnGuide.Phase.Burn);
+            Check(a1.Y < 0 && BurnGuide.Angle(a1, new V3(1, 0, 0)) <= 45.01, "burn guide: off the line, tilted back");
+            var a2 = BurnGuide.Aim(V3.Zero, new V3(1e9, 0, 0), new V3(1e6, 0, 0), new V3(1000, 300, 0), 10, BurnGuide.Phase.Burn);
+            Check(a2.Y < 0, "burn guide: a drift across is taken out");
+            var a3 = BurnGuide.Aim(V3.Zero, new V3(1e9, 0, 0), new V3(1e6, 0, 0), new V3(1000, 0, 0), 10, BurnGuide.Phase.Brake);
+            Check(BurnGuide.Angle(a3, new V3(-1, 0, 0)) < 0.01, "burn guide: brake points back");
+            Check(BurnGuide.Aim(V3.Zero, new V3(1e9, 0, 0), new V3(1e6, 0, 0), new V3(1000, 0, 0), 10, BurnGuide.Phase.Coast).LengthSq < 0.5, "burn guide: on the line coasting, nothing to do");
+            BurnGuide.Project(new V3(0, 0, -1), 1, 1.7, 1920, 1080, 40, out float gx, out float gy, out bool gon);
+            Check(gon && Math.Abs(gx - 960) < 0.5 && Math.Abs(gy - 540) < 0.5, "burn guide: ahead is the screen's centre");
+            BurnGuide.Project(new V3(1, 0, 1), 1, 1.7, 1920, 1080, 40, out gx, out gy, out gon);
+            Check(!gon && Math.Abs(gx - 1880) < 0.5, "burn guide: behind-right goes to the right edge");
+            // the brake share that stops the ship at the point: v2 / 2d as a share of what the drives give
+            double pct = BurnGuide.ThrustPct(BurnGuide.Phase.Brake, 170.27, 170.27, 126900, 6305, 0);
+            Check(Math.Abs(pct - 6305.0 * 6305 / (2 * 126900) / 170.27 * 100) < 0.5, "burn guide: the brake share stops the ship at the point (" + pct.ToString("0") + "%)");
+        }
         // the same route flown curved: the curve's shape is kept by a few through points, not by every point of it
         t.Curved = true;
         t.Update("Dock: Alpha", dest, true, from, V3.Zero, 14.7, 50000);
