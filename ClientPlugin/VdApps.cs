@@ -57,7 +57,7 @@ internal static class VdApps
         {
             if (!WorldGate.Active) Note(canvas, box, "ROUTE PLANNER", "Not an SDX2 world");
             else if (PlayGuard.Blocked && !PlayGuard.ViewOnly) Note(canvas, box, "ROUTE PLANNER", "Paused");
-            else Info(canvas, box);
+            else Info(canvas, box, opacity);
         }
         catch (Exception e) { Plugin.LogThrottled("virtual screen draw failed: " + e.Message); }
         finally { canvas.PopClip(); }
@@ -72,14 +72,20 @@ internal static class VdApps
         canvas.Text(msg, b.X + b.W / 2, b.Y + b.H / 2 + px * 0.2f, px * 0.8f, th.Dim, TextAnchor.Center);
     }
 
-    /// <summary>The route card: title, then label / value rows.</summary>
-    internal static void Info(IMapCanvas canvas, Box b)
+    /// <summary>
+    /// The route card: title, then label / value rows. opacity is Virtual Displays' background setting for the screen (0-1):
+    /// the title bar's dark fill fades to 0.25 + 0.75 x opacity of its strength and is left out at 0 (a transparent panel),
+    /// so only the lines and text stay; the card has no backing of its own (Virtual Displays draws the screen's).
+    /// </summary>
+    internal static void Info(IMapCanvas canvas, Box b, float opacity = 1)
     {
         var th = MapTheme.Current;
         var snap = SidePreview.Snap;
         var path = SidePreview.Path;
         float pad = Math.Max(3, b.W / 40), titleH = Math.Max(12, b.H / 9), tpx = titleH * 0.6f;
-        canvas.Rect(b.X, b.Y, b.W, titleH, th.PanelBg.WithAlpha(0.8f));
+        if (float.IsNaN(opacity)) opacity = 1;
+        float fill = opacity <= 0 ? 0 : 0.25f + 0.75f * Math.Min(1, opacity);
+        if (fill > 0) canvas.Rect(b.X, b.Y, b.W, titleH, th.PanelBg.WithAlpha(0.8f * fill));
         canvas.Rect(b.X, b.Y + titleH - Math.Max(1, b.H / 200), b.W, Math.Max(1, b.H / 200), th.Accent.WithAlpha(0.7f));
         canvas.Text("ROUTE", b.X + pad, b.Y + (titleH - tpx) / 2, tpx, th.Accent);
 
