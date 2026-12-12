@@ -264,6 +264,8 @@ internal sealed class SettingsScreen : MyGuiScreenBase
         Column(leftL, leftC, top);
         Section("ROUTE");
         Check("Flight cues", "With a route planned and Flip and Burn's list closed: a line saying which point you are flying to, and markers for your nose and where to point it to burn, coast or brake along the route.", s.FlightCues, v => s.FlightCues = v);
+        Combo("Cue style", "Minimal: the nose marker, the aim mark and its label. Active: adds brackets that close in as you line up, an angle ring, moving chevrons, a thrust gauge, a velocity box and the route's points under the MANUAL line. Docking: the same drawn like Docking Solutions' cues, with a dotted line through nested boxes, the turn in words and a segmented thrust bar.",
+            new List<string> { "Minimal", "Active", "Docking" }, (int)s.Cues, i => s.CueStyle = ((BurnGuide.CueStyle)i).ToString());
         Check("Nose marker for the crosshair", "While seated: replace the game's crosshair with the nose marker.", s.HideCrosshair, v => s.HideCrosshair = v);
         Slider("Manual line across", s.HudX, 0f, 1f, v => s.HudX = v, v => (v * 100).ToString("0", CultureInfo.InvariantCulture) + "%");
         Slider("Manual line down", s.HudY, 0f, 0.95f, v => s.HudY = v, v => (v * 100).ToString("0", CultureInfo.InvariantCulture) + "%");

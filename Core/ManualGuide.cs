@@ -55,7 +55,7 @@ public static class ManualGuide
     }
 
     /// <summary>The line's box on the HUD: MANUAL, the text, and the sub-line under it, centred on cx.</summary>
-    public static Box Line(IMapCanvas c, float screenW, float y, float px, string text, string sub, float cx = float.NaN, float screenH = float.NaN)
+    public static Box Line(IMapCanvas c, float screenW, float y, float px, string text, string sub, float cx = float.NaN, float screenH = float.NaN, int index = -1, int count = 0)
     {
         const string head = "MANUAL";
         var t = MapTheme.Current;
@@ -71,6 +71,23 @@ public static class ManualGuide
         c.Text(head, lx, ty, px, t.Accent);
         c.Text(text, lx + hw + gap, ty, px, t.Text);
         c.Text(sub, x + w / 2, y + px * 1.65f, px * 0.8f, t.Dim, TextAnchor.Center);
+        if (BurnGuide.Style != BurnGuide.CueStyle.Minimal)
+        {
+            // brackets on the box's corners, and the route's points as segments along its foot (passed ones filled)
+            float k = px * 0.7f, lw = Math.Max(1.2f, px / 10f), o = px * 0.3f;
+            for (int sx = 0; sx <= 1; sx++)
+                for (int sy = 0; sy <= 1; sy++)
+                {
+                    float qx = sx == 0 ? x - o : x + w + o, qy = sy == 0 ? y - o : y + h + o;
+                    c.Line(qx, qy, qx + (sx == 0 ? k : -k), qy, lw, t.Accent); c.Line(qx, qy, qx, qy + (sy == 0 ? k : -k), lw, t.Accent);
+                }
+            if (count > 1 && index >= 0)
+            {
+                float sg = px * 0.25f, sw2 = (w - sg * (count - 1)) / count, sy2 = y + h + o * 0.4f;
+                for (int i = 0; i < count; i++)
+                    c.Rect(x + i * (sw2 + sg), sy2, sw2, Math.Max(2f, px * 0.16f), i < index ? t.Accent : i == index ? t.Accent.WithAlpha(0.55f) : t.Dim.WithAlpha(0.35f));
+            }
+        }
         return b;
     }
 }

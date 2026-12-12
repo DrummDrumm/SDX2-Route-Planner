@@ -1443,6 +1443,45 @@ internal static class Program
             Check(lines.Exists(l => l.Text.Contains("short of")) && lines.Exists(l => l.Text.Contains("1 waypoint")), "route lines say where it stops and count your waypoint");
             bmp.Save(Path.Combine(outDir, "route-plan" + sfx + ".png"), ImageFormat.Png);
         }
+        // 4) the flight cues, Minimal and Active
+        foreach (var style in new[] { BurnGuide.CueStyle.Minimal, BurnGuide.CueStyle.Active, BurnGuide.CueStyle.Docking })
+            using (var bmp = new Bitmap(1920, 1080))
+            using (var g = Graphics.FromImage(bmp))
+            {
+                g.Clear(Color.FromArgb(14, 18, 26));
+                var c = new GdiMapCanvas(g);
+                float px = Math.Max(14f, 1080 / 52f);
+                BurnGuide.Style = style; BurnGuide.Clock = 0.4;
+                var line = ManualGuide.Line(c, 1920, 1080 * 0.05f, px * 0.9f, "to Ceres   point 2 of 4   1,240 km   ETA 6 m 10 s", "Turn 38 deg for Ceres in 24 s", 960, 1080, 1, 4);
+                BurnGuide.DrawNext(c, px, 520, 700, true, 960, 560, "FLIP", "1 m 20 s");
+                BurnGuide.Draw(c, px, 960, 560, true, 1320, 380, true, BurnGuide.Phase.Burn, 24, "FLIP in 1 m 20 s", 60, "overshoot 3.2 km", true);
+                BurnGuide.DrawVector(c, px, 1100, 640, true, "VEL 1.24 km/s");
+                Check(line.W > 0 && BurnGuide.LastTab.W > 0 && BurnGuide.LastTab.Right <= 1920, "cues (" + style + "): the line and the label tab are drawn on the screen");
+                bmp.Save(Path.Combine(outDir, "flight-cues-" + style.ToString().ToLowerInvariant() + sfx + ".png"), ImageFormat.Png);
+            }
+        {
+            // the Active style draws more than the Minimal one, and the label keeps clear of its widest brackets
+            var rec = new MeasureCanvas();
+            BurnGuide.Style = BurnGuide.CueStyle.Minimal;
+            BurnGuide.Draw(rec, 20, 960, 560, true, 1320, 380, true, BurnGuide.Phase.Burn, 40, "FLIP in 45 s", 60);
+            var minTab = BurnGuide.LastTab;
+            BurnGuide.Style = BurnGuide.CueStyle.Active;
+            BurnGuide.Draw(rec, 20, 960, 560, true, 1320, 380, true, BurnGuide.Phase.Burn, 40, "FLIP in 45 s", 60);
+            Check(BurnGuide.LastTab.Bottom < minTab.Bottom && BurnGuide.LastTab.W > minTab.W, "cues: the Active label sits further out and carries the thrust gauge");
+            BurnGuide.Style = BurnGuide.CueStyle.Docking;
+            BurnGuide.Draw(rec, 20, 960, 560, true, 1320, 380, true, BurnGuide.Phase.Burn, 40, "FLIP in 45 s", 60);
+            Check(BurnGuide.LastTab.H > minTab.H, "cues: the Docking label carries the segmented thrust bar");
+            string sf = Path.Combine(Path.GetTempPath(), "rp-cues-" + Guid.NewGuid().ToString("N") + ".txt");
+            File.WriteAllText(sf, "CuesActive=true\n"); var ms1 = MapSettings.Load(sf);
+            File.WriteAllText(sf, "CueStyle=docking\n"); var ms2 = MapSettings.Load(sf);
+            File.WriteAllText(sf, "CueStyle=nonsense\n"); var ms3 = MapSettings.Load(sf);
+            ms2.Save(sf); var ms4 = MapSettings.Load(sf); File.Delete(sf);
+            Check(ms1.Cues == BurnGuide.CueStyle.Active && ms2.Cues == BurnGuide.CueStyle.Docking && ms3.Cues == BurnGuide.CueStyle.Minimal && ms4.Cues == BurnGuide.CueStyle.Docking,
+                "cues: the style is saved and read, an unknown one is Minimal");
+            Check(BurnGuide.TurnWords(960, 560, 1320, 380, 40) == "RIGHT 36°, UP 18°" && BurnGuide.TurnWords(960, 560, 600, 560, 12) == "LEFT 12°" && BurnGuide.TurnWords(960, 560, 960, 700, 7) == "DOWN 7°",
+                "cues: the turn in words (" + BurnGuide.TurnWords(960, 560, 1320, 380, 40) + ")");
+            BurnGuide.Style = BurnGuide.CueStyle.Minimal;
+        }
         Console.WriteLine("previews written to " + outDir);
     }
 

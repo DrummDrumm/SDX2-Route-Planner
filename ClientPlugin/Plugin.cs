@@ -88,17 +88,28 @@ public class Plugin : IPlugin
         PerShip = Settings.PerShip;
         Settings.ApplyLook();
         SidePreview.ApplySettings(Settings);
+        HudAreas.Load();
+    }
+
+    /// <summary>Patches on the first Update, not in Init. Patching the game screen's Draw or input method compiles it
+    /// at once, and on .NET 10 the small game methods it calls are then inlined into it: a plugin whose Init runs
+    /// later and patches one of those never sees its patch run. By the first Update every plugin's Init is done.</summary>
+    private void Patch()
+    {
+        patched = true;
         try
         {
             harmony = new Harmony(Id);
             harmony.PatchAll(typeof(Plugin).Assembly);
         }
         catch (Exception e) { Log("patching failed, the planner won't draw: " + e); }
-        HudAreas.Load();
     }
+
+    private bool patched;
 
     public void Update()
     {
+        if (!patched) Patch();
         try
         {
             if (Sandbox.Game.World.MySession.Static == null) return;

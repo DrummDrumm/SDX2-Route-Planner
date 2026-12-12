@@ -1023,6 +1023,12 @@ internal static class SidePreview
             BurnGuide.DrawNext(canvas, px, qx, qy, qOn, nx, ny, nextLabel, nextWhen);
         }
         BurnGuide.Draw(canvas, px, nx, ny, noseOn, ax, ay, aimOn, phase, angle, nextText, pct, stop, bad);
+        double speed = Snap.ShipVel.Length;
+        if (speed > 5)
+        {
+            BurnGuide.Project(ToCam(cam, Snap.ShipVel.Normalized), proj.M11, proj.M22, sw, sh, margin, out float vx, out float vy, out bool vOn);
+            BurnGuide.DrawVector(canvas, px, vx, vy, vOn, "VEL " + Fmt.Speed(speed));
+        }
         return noseOn;
     }
 
@@ -1091,7 +1097,9 @@ internal static class SidePreview
         var afterPos = last ? path.Target : n + 1 < path.Waypoints.Count ? path.Waypoints[n + 1].Pos : path.Target;
         string text = ManualGuide.Text(path.TargetName, n, path.Waypoints.Count + 1, nextName, nextPos, afterName, afterPos,
             Snap.ShipPos, Snap.ShipVel, path.Distance, path.Eta, Snap.FnbTargetName, out string sub);
-        ManualGuide.Line(canvas, sw, sh * hs.HudY, px * 0.9f * hs.HudSize, text, sub, sw * hs.HudX, sh);
+        BurnGuide.Style = hs.Cues;
+        BurnGuide.Clock = Plugin.Now;
+        ManualGuide.Line(canvas, sw, sh * hs.HudY, px * 0.9f * hs.HudSize, text, sub, sw * hs.HudX, sh, n, path.Waypoints.Count + 1);
         BurnGuide.LastTab = default;
         return DrawBurnGuide(path, sw, sh, px * hs.HudSize);
     }

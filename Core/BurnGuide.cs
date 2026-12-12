@@ -12,6 +12,15 @@ public static class BurnGuide
 {
     public enum Phase { None, Burn, Coast, Brake }
 
+    /// <summary>How much the cues draw. Minimal: the nose, the aim mark and its label. Active adds brackets that
+    /// close in as you line up, an angle ring, moving chevrons along the lead, a thrust gauge and a velocity box.
+    /// Docking is Active drawn the way Protogen Systems Docking Solutions draws its cues: a dotted line through
+    /// nested boxes to the mark, the turn in words, and the thrust as a row of segments.</summary>
+    public enum CueStyle { Minimal, Active, Docking }
+    public static CueStyle Style = CueStyle.Minimal;
+    /// <summary>Seconds, for the Active style's movement (the caller's clock).</summary>
+    public static double Clock;
+
     /// <summary>Seconds over which a drift across the line is taken out.</summary>
     public const double FixTime = 20;
     /// <summary>The share of thrust a return to the line may use (its speed back is what that can stop again).</summary>
@@ -189,6 +198,7 @@ public static class BurnGuide
         if (on)
         {
             AimMark(c, x, y, r, lw, col);
+            if (Style != CueStyle.Minimal) Corners(c, x, y, r * 1.9f, r * 0.6f, lw, col.WithAlpha(0.45f));
             c.Rect(x + r * 1.4f, y - tp * 0.6f, tw + px * 0.4f, tp * 1.25f, t.ApPanel.WithAlpha(0.55f));
             c.Text(text, x + r * 1.4f + px * 0.2f, y - tp * 0.5f, tp, col);
             return;
@@ -265,8 +275,39 @@ public static class BurnGuide
         bool on = angle <= OnMark;
         var mark = on ? PlanPanel.Go : col;
         float r = px * 0.9f, lw = Math.Max(1.5f, px / 9f);
-        if (noseOn && aimOn && !on) Lead(c, noseX, noseY, aimX, aimY, lw * 0.7f, col.WithAlpha(0.45f));
+        bool active = Style != CueStyle.Minimal, dock = Style == CueStyle.Docking;
+        if (noseOn && aimOn && !on)
+        {
+            if (dock) { Dotted(c, noseX, noseY, aimX, aimY, px, lw * 0.8f, col.WithAlpha(0.7f)); Tunnel(c, noseX, noseY, aimX, aimY, r, lw, col); }
+            else Lead(c, noseX, noseY, aimX, aimY, lw * 0.7f, col.WithAlpha(0.45f));
+            if (active && !dock) Chevrons(c, noseX, noseY, aimX, aimY, px, lw, col);
+        }
         if (noseOn) Nose(c, px, noseX, noseY);
+        if (active && noseOn)
+        {
+            // the nose's box, and a ring that empties as the angle to go closes
+            Corners(c, noseX, noseY, r * 1.5f, r * 0.45f, lw * 0.8f, t.Ship.WithAlpha(0.7f));
+            if (!on)
+            {
+                Arc(c, noseX, noseY, r * 2.3f, 0, 2 * Math.PI, lw * 0.5f, col.WithAlpha(0.2f));
+                Arc(c, noseX, noseY, r * 2.3f, -Math.PI / 2, -Math.PI / 2 + 2 * Math.PI * Math.Min(1, angle / 180), lw, col.WithAlpha(0.75f));
+            }
+        }
+        if (active && aimOn)
+        {
+            // brackets round the aim mark: wide when far off, closing in as you line up, a steady box on the mark
+            if (on) { Poly(c, aimX, aimY, r * 2.1f, 4, Math.PI / 4, lw, mark); Poly(c, aimX, aimY, r * 2.6f, 4, Math.PI / 4, lw * 0.6f, mark.WithAlpha(0.4f)); }
+            else
+            {
+                float pulse = 1 + 0.06f * (float)Math.Sin(Clock * 5);
+                float h = r * (1.7f + (float)Math.Min(3, angle / 15)) * pulse;
+                Corners(c, aimX, aimY, h, h * 0.32f, lw, mark);
+                Corners(c, aimX, aimY, h * 1.18f, h * 0.12f, lw * 0.6f, mark.WithAlpha(0.45f));
+                // ticks on the box's sides, toward the mark
+                c.Line(aimX - h, aimY, aimX - h + r * 0.4f, aimY, lw * 0.7f, mark.WithAlpha(0.6f)); c.Line(aimX + h, aimY, aimX + h - r * 0.4f, aimY, lw * 0.7f, mark.WithAlpha(0.6f));
+                c.Line(aimX, aimY - h, aimX, aimY - h + r * 0.4f, lw * 0.7f, mark.WithAlpha(0.6f)); c.Line(aimX, aimY + h, aimX, aimY + h - r * 0.4f, lw * 0.7f, mark.WithAlpha(0.6f));
+            }
+        }
 
         if (aimOn) AimMark(c, aimX, aimY, r, lw, mark);
         else
@@ -287,21 +328,25 @@ public static class BurnGuide
             }
         }
         string pct = double.IsNaN(thrustPct) ? "" : " " + (thrustPct > 100 ? ">100" : Fmt.Num(Math.Ceiling(thrustPct), "0")) + "%";
-        string label = (phase == Phase.Brake ? "BRAKE" : phase == Phase.Coast ? "CORRECT" : "BURN") + pct + (on ? "" : "  " + Fmt.Num(angle, "0") + "°");
+        string label = (phase == Phase.Brake ? "BRAKE" : phase == Phase.Coast ? "CORRECT" : "BURN") + pct + (on ? (dock ? "  ON THE MARK" : "") : "  " + (dock ? TurnWords(noseX, noseY, aimX, aimY, angle) : Fmt.Num(angle, "0") + "°"));
         // the label, the countdown to the next change and where the ship stops, on a tab in the theme's panel colours
         float lp = px * 0.8f, np = px * 0.7f, pad0 = px * 0.35f;
         float tw = Math.Max(c.TextWidth(label, lp), Math.Max(next != null ? c.TextWidth(next, np) : 0, stop != null ? c.TextWidth(stop, np) : 0));
         int lines = (next != null ? 1 : 0) + (stop != null ? 1 : 0);
         float pad = pad0, th = lp + np * 1.25f * lines + pad * 1.4f;
+        if (dock && !double.IsNaN(thrustPct)) { th += px * 0.5f + pad * 0.6f; tw = Math.Max(tw, px * 7); }
         float lx, ly;
+        // Active: the label sits clear of the widest brackets, with a thrust gauge on its right
+        float reach = active && aimOn && !on ? r * (1.7f + (float)Math.Min(3, angle / 15)) * 1.3f : active && aimOn ? r * 2.7f : r * 2.2f;
+        float gauge = active && !double.IsNaN(thrustPct) ? px * 0.5f : 0;
         if (aimOn)
         {
             // above the mark (below with no room): the game writes a GPS marker's name, range and time to the right of
             // the same point, Flip and Burn its warning and retroburn countdown right and below, and its own marker
             // sits beside ours, so neither side is free
             lx = Math.Max(pad, aimX - (tw + pad * 2) / 2);
-            ly = aimY - r * 2.2f - th;
-            if (ly < px * 2.5f) ly = aimY + r * 2.2f;
+            ly = aimY - reach - th;
+            if (ly < px * 2.5f) ly = aimY + reach;
         }
         else
         {
@@ -309,8 +354,38 @@ public static class BurnGuide
             lx = right ? aimX + r * 1.6f : aimX - tw - r * 1.8f - pad * 2;
             ly = aimY - th / 2;
         }
-        LastTab = new Box(lx, ly, tw + pad * 2, th); // other mods' labels are kept off it (LabelSpread)
+        LastTab = new Box(lx, ly, tw + pad * 2 + (gauge > 0 && !dock ? gauge + pad : 0), th); // other mods' labels are kept off it (LabelSpread)
         Tab(c, LastTab, mark, lw);
+        if (active)
+        {
+            // a thin frame, a leader to the mark, and the thrust to use as a gauge
+            var b = LastTab;
+            c.Line(b.X, b.Y, b.Right, b.Y, lw * 0.5f, mark.WithAlpha(0.6f)); c.Line(b.X, b.Bottom, b.Right, b.Bottom, lw * 0.5f, mark.WithAlpha(0.6f));
+            c.Line(b.X, b.Y, b.X, b.Bottom, lw * 0.5f, mark.WithAlpha(0.6f)); c.Line(b.Right, b.Y, b.Right, b.Bottom, lw * 0.5f, mark.WithAlpha(0.6f));
+            if (aimOn)
+            {
+                float fy = b.Y > aimY ? b.Y : b.Bottom, ty0 = b.Y > aimY ? aimY + r * 1.2f : aimY - r * 1.2f;
+                c.Line(aimX, ty0, aimX, fy, lw * 0.5f, mark.WithAlpha(0.5f));
+            }
+            if (gauge > 0 && !dock)
+            {
+                // the thrust to use, as a gauge on the label's right
+                float gx = b.Right - pad - gauge, gy = b.Y + pad * 0.7f, gh = b.H - pad * 1.4f;
+                float fill = (float)Math.Max(0.03, Math.Min(1, thrustPct / 100));
+                var gcol = thrustPct > 100 ? t.Warn : mark;
+                c.Rect(gx, gy, gauge, gh, gcol.WithAlpha(0.18f));
+                c.Rect(gx, gy + gh * (1 - fill), gauge, gh * fill, gcol.WithAlpha(0.9f));
+                for (int i = 1; i < 4; i++) c.Rect(gx, gy + gh * i / 4f, gauge, Math.Max(1, lw * 0.4f), t.ApPanel.WithAlpha(0.9f));
+            }
+            else if (gauge > 0)
+            {
+                // the thrust to use: ten segments, lit up to the share, red past full
+                int lit = (int)Math.Ceiling(Math.Max(0, Math.Min(100, thrustPct)) / 10);
+                float sg = px * 0.14f, sw = (b.W - pad * 2 - sg * 9) / 10, gy = b.Bottom - pad * 0.7f - gauge;
+                var gcol = thrustPct > 100 ? t.Warn : mark;
+                for (int i = 0; i < 10; i++) c.Rect(b.X + pad + i * (sw + sg), gy, sw, gauge, i < lit ? gcol.WithAlpha(0.95f) : gcol.WithAlpha(0.18f));
+            }
+        }
         c.Text(label, lx + pad, ly + pad * 0.7f, lp, mark);
         float ty = ly + pad * 0.7f + lp * 1.15f;
         if (next != null) { c.Text(next, lx + pad, ty, np, t.ApText); ty += np * 1.25f; }
@@ -450,6 +525,77 @@ public static class BurnGuide
             double p = start + i * 2 * Math.PI / sides, q = start + (i + 1) * 2 * Math.PI / sides;
             c.Line(x + r * (float)Math.Cos(p), y + r * (float)Math.Sin(p), x + r * (float)Math.Cos(q), y + r * (float)Math.Sin(q), w, col);
         }
+    }
+
+    /// <summary>"RIGHT 21°, UP 12°": the turn from the nose to the aim, from where they sit on the screen.</summary>
+    public static string TurnWords(float noseX, float noseY, float aimX, float aimY, double angle)
+    {
+        float dx = aimX - noseX, dy = aimY - noseY, len = (float)Math.Sqrt(dx * dx + dy * dy);
+        if (len < 1) return Fmt.Num(angle, "0") + "°";
+        double rt = angle * dx / len, up = -angle * dy / len;
+        string a = Math.Abs(rt) >= 0.5 ? (rt > 0 ? "RIGHT " : "LEFT ") + Fmt.Num(Math.Abs(rt), "0") + "°" : null;
+        string b = Math.Abs(up) >= 0.5 ? (up > 0 ? "UP " : "DOWN ") + Fmt.Num(Math.Abs(up), "0") + "°" : null;
+        return a != null && b != null ? a + ", " + b : a ?? b ?? Fmt.Num(angle, "0") + "°";
+    }
+
+    /// <summary>Active style: a dotted line from the nose's box to the aim mark.</summary>
+    private static void Dotted(IMapCanvas c, float x0, float y0, float x1, float y1, float px, float w, MapColor col)
+    {
+        float dx = x1 - x0, dy = y1 - y0, len = (float)Math.Sqrt(dx * dx + dy * dy);
+        float skip = px * 1.5f, dash = Math.Max(2, px * 0.22f), step = Math.Max(5, px * 0.5f);
+        if (len < skip * 2) return;
+        dx /= len; dy /= len;
+        for (float d = skip; d + dash < len - skip; d += step)
+            c.Line(x0 + dx * d, y0 + dy * d, x0 + dx * (d + dash), y0 + dy * (d + dash), w, col);
+    }
+
+    /// <summary>Active style: nested boxes from the nose toward the aim mark, smaller and brighter as they near it.</summary>
+    private static void Tunnel(IMapCanvas c, float x0, float y0, float x1, float y1, float r, float lw, MapColor col)
+    {
+        float dx = x1 - x0, dy = y1 - y0, len = (float)Math.Sqrt(dx * dx + dy * dy);
+        if (len < r * 8) return;
+        for (int i = 1; i <= 3; i++)
+        {
+            float f = i / 4f, h = r * (2.6f - 1.5f * f);
+            Poly(c, x0 + dx * f, y0 + dy * f, h * 1.414f, 4, Math.PI / 4, lw * 0.5f, col.WithAlpha(0.12f + 0.14f * i));
+        }
+    }
+
+    /// <summary>Active style: chevrons along the lead from the nose toward the aim, moving that way.</summary>
+    private static void Chevrons(IMapCanvas c, float x0, float y0, float x1, float y1, float px, float lw, MapColor col)
+    {
+        float dx = x1 - x0, dy = y1 - y0, len = (float)Math.Sqrt(dx * dx + dy * dy);
+        float gap = px * 2.4f, k = px * 0.32f, skip = px * 1.6f;
+        if (len < skip * 2 + gap) return;
+        dx /= len; dy /= len;
+        float off = (float)(Clock * px * 3 % gap);
+        if (off < 0) off += gap;
+        for (float d = skip + off; d < len - skip; d += gap)
+        {
+            float x = x0 + dx * d, y = y0 + dy * d, a = 0.35f + 0.5f * (d / len);
+            c.Line(x - dx * k - dy * k, y - dy * k + dx * k, x, y, lw * 0.8f, col.WithAlpha(a));
+            c.Line(x - dx * k + dy * k, y - dy * k - dx * k, x, y, lw * 0.8f, col.WithAlpha(a));
+        }
+    }
+
+    /// <summary>
+    /// Active style: the velocity box, where the ship is moving (a square with side ticks and a centre dot) with its
+    /// speed under it. Nothing in the Minimal style or off the screen.
+    /// </summary>
+    public static void DrawVector(IMapCanvas c, float px, float x, float y, bool on, string label)
+    {
+        if (Style == CueStyle.Minimal || !on) return;
+        var t = MapTheme.Current;
+        var col = t.Coast.WithAlpha(0.85f);
+        float r = px * 0.75f, lw = Math.Max(1.2f, px / 11f);
+        Poly(c, x, y, r * 1.414f, 4, Math.PI / 4, lw, col);
+        c.Line(x - r * 1.6f, y, x - r, y, lw, col); c.Line(x + r, y, x + r * 1.6f, y, lw, col);
+        c.Line(x, y - r * 1.6f, x, y - r, lw, col);
+        c.Disc(x, y, lw * 0.9f, col);
+        if (string.IsNullOrEmpty(label)) return;
+        float tp = px * 0.6f, tw = c.TextWidth(label, tp);
+        c.Rect(x - tw / 2 - px * 0.2f, y + r * 1.3f, tw + px * 0.4f, tp * 1.3f, t.ApPanel.WithAlpha(0.6f));
+        c.Text(label, x - tw / 2, y + r * 1.3f + tp * 0.12f, tp, col);
     }
 
     /// <summary>Four corner brackets round a square of half-size h, arms k long.</summary>
