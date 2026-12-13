@@ -40,6 +40,9 @@ public sealed class MapSettings
     public bool FlightCues = true;
     /// <summary>The cues' style: Minimal, Active or Docking (BurnGuide.CueStyle).</summary>
     public string CueStyle = "Minimal";
+    /// <summary>What the copy key and buttons put on the clipboard: FlightList, Navos or Gps (RoutePrint.Format).</summary>
+    public string CopyAs = "FlightList";
+    public RoutePrint.Format CopyFormat => RoutePrint.FormatOf(CopyAs);
     public BurnGuide.CueStyle Cues => Enum.TryParse<BurnGuide.CueStyle>(CueStyle, true, out var e) ? e : BurnGuide.CueStyle.Minimal;
     /// <summary>While seated: the game's crosshair is replaced by the nose marker.</summary>
     public bool HideCrosshair;
@@ -130,6 +133,7 @@ public sealed class MapSettings
                     case "FlightCues": s.FlightCues = B(v, true); break;
                     case "CuesActive": if (B(v, false)) s.CueStyle = "Active"; break;
                     case "CueStyle": s.CueStyle = v; break;
+                    case "CopyAs": s.CopyAs = v; break;
                     case "HideCrosshair": s.HideCrosshair = B(v, false); break;
                     case "HudX": s.HudX = Math.Max(0f, Math.Min(1f, (float)D(v, 0.5))); break;
                     case "HudY": s.HudY = Math.Max(0f, Math.Min(0.95f, (float)D(v, 0.05))); break;
@@ -209,7 +213,7 @@ public sealed class MapSettings
         sb.AppendLine("# Protogen Systems Map Companion Route Planner settings. Keys are Ctrl/Shift/Alt plus a game key name (M, F8, OemQuestion...), or None.");
         void L(string k, object v) => sb.Append(k).Append('=').AppendLine(Convert.ToString(v, CultureInfo.InvariantCulture));
         L("KeyMap", KeyMap); L("KeyPlan", KeyPlan); L("KeyPin", KeyPin); L("KeyCopy", KeyCopy); L("KeySettings", KeySettings); L("KeyPanel", KeyPanel); L("PanelRight", PanelRight);
-        L("OnlyInCockpit", OnlyInCockpit); L("FollowHeading", FollowHeading); L("ShipIconFromShip", ShipIconFromShip); L("ShipIconSide", ShipIconSide); L("PerShip", PerShip); L("FlightCues", FlightCues); L("CueStyle", Cues.ToString()); L("HideCrosshair", HideCrosshair); L("HudX", HudX); L("HudY", HudY); L("HudSize", HudSize); L("Ultra", Ultra); L("DefaultGridKm", DefaultGridKm); L("ShowMapWithNav", ShowMapWithNav); L("KeepNavOpen", KeepNavOpen); L("PreviewLeft", PreviewLeft); L("PreviewSize", PreviewSize); L("Theme", Theme);
+        L("OnlyInCockpit", OnlyInCockpit); L("FollowHeading", FollowHeading); L("ShipIconFromShip", ShipIconFromShip); L("ShipIconSide", ShipIconSide); L("PerShip", PerShip); L("FlightCues", FlightCues); L("CueStyle", Cues.ToString()); L("CopyAs", CopyFormat.ToString()); L("HideCrosshair", HideCrosshair); L("HudX", HudX); L("HudY", HudY); L("HudSize", HudSize); L("Ultra", Ultra); L("DefaultGridKm", DefaultGridKm); L("ShowMapWithNav", ShowMapWithNav); L("KeepNavOpen", KeepNavOpen); L("PreviewLeft", PreviewLeft); L("PreviewSize", PreviewSize); L("Theme", Theme);
         L("Pip", Pip); L("PipCorner", PipCorner); L("PipSize", PipSize); L("PipThirdPerson", PipThirdPerson); L("PipSpeedZoom", PipSpeedZoom);
         L("AvoidBodies", AvoidBodies); L("AvoidFields", AvoidFields); L("OffsetKm", OffsetKm);
         L("ApMaxSpeed", Limits.MaxSpeed); L("ApParabolic", Limits.Parabolic); L("ApThrustPct", Limits.ThrustPct);

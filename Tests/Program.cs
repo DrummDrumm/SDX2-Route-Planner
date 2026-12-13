@@ -1230,6 +1230,30 @@ internal static class Program
         File.WriteAllText(Path.Combine(outDir, "example-plan-gps.txt"), gps);
 
         // ---- the list read back, and an edited list turned into changes to the route
+        // an edge mark stays off the MANUAL line
+        {
+            var keep = new Box(600, 40, 300, 60); float ky = 110, kpx = 16;
+            BurnGuide.Clear(keep, kpx, 1080, 700, ref ky);
+            float far = 500; BurnGuide.Clear(keep, kpx, 1080, 700, ref far);
+            float side = 110; BurnGuide.Clear(keep, kpx, 1080, 100, ref side);
+            float low = 990; BurnGuide.Clear(new Box(600, 1000, 300, 60), kpx, 1080, 700, ref low);
+            float none = 110; BurnGuide.Clear(default(Box), kpx, 1080, 700, ref none);
+            Check(ky == 100 + kpx * 4.5f && far == 500 && side == 110 && low == 1000 - kpx * 4.5f && none == 110,
+                "cues: an edge mark by the MANUAL line moves below it (above it when the line is low); others stay put");
+        }
+        // the same list for NAVOS's Journey and as GPS lines alone
+        string nav = RoutePrint.Journey("top 20000\nburn 60\nbrake 80\nGPS:1 through 1850 within 2000 Gate A:1:2:3:\nGPS:2 stop within 500 cap 800 wait 60 Dock:10:20.5:-30:\n");
+        var navL = (nav ?? "").TrimEnd('\n').Split('\n');
+        Check(navL.Length == 3 && navL[0].StartsWith("//") && navL[1] == "20000 true GPS:1 Gate A:1:2:3: 0.6" && navL[2] == "800 true GPS:2 Dock:10:20.5:-30: 0.6",
+            "navos: a comment, then speed, stop, GPS and thrust per point; a cap lowers the speed; every point a stop");
+        Check(RoutePrint.Journey("top 500\nGPS:stop Dock:1:2:3:\n").TrimEnd('\n').EndsWith("500 true GPS:1 Dock:1:2:3:") && RoutePrint.Journey("fly there\n") == null && RoutePrint.Journey("top 5\n") == null,
+            "navos: no thrust figure without a burn line; no steps from a list that can't be read or has no points");
+        Check(RoutePrint.PlainGps("top 9\nGPS:1 through 80 within 200 Gate A:1:2:3:\nGPS:stop Dock:4:5:6:#FF00FF:\n") == "GPS:1 Gate A:1:2:3:\nGPS:2 Dock:4:5:6:\n",
+            "gps lines: the points alone, numbered in flight order");
+        Check(RoutePrint.As(gps, RoutePrint.Format.FlightList) == gps && RoutePrint.As("fly there", RoutePrint.Format.Navos) == "fly there"
+            && RoutePrint.As(gps, RoutePrint.Format.Navos).Contains(" true GPS:") && !RoutePrint.As(gps, RoutePrint.Format.Gps).Contains("through")
+            && RoutePrint.FormatOf("navos") == RoutePrint.Format.Navos && RoutePrint.FormatOf("x") == RoutePrint.Format.FlightList,
+            "copy as: the flight list as it is, NAVOS steps or GPS lines; unread text is copied as it stands; an unknown setting is the flight list");
         var fl = FlightList.Parse(gps);
         Check(fl.Error == null && fl.Top == 20000 && fl.Burn == 60 && fl.Brake == 80 && double.IsNaN(fl.Clear) && fl.Points.Count == gl.Count, "edit: the planner's own list reads back (" + fl.Points.Count + " points)");
         Check(fl.Points[fl.Points.Count - 1].Stop && fl.Points[fl.Points.Count - 1].Name == "Dock Alpha" && fl.Points.Exists(q => q.Name == "Rally point" && !q.Stop), "edit: names and stop / through are read");

@@ -161,6 +161,19 @@ public static class BurnGuide
     }
 
     /// <summary>
+    /// Keeps a mark put on the screen's edge, and the label above it, off a panel (the MANUAL line): a mark inside
+    /// <paramref name="keep"/> grown by the label's room moves just below it, or just above when the panel is in the
+    /// screen's lower half. A box with no width keeps nothing out.
+    /// </summary>
+    public static void Clear(Box keep, float px, float sh, float x, ref float y)
+    {
+        if (keep.W <= 0 || keep.H <= 0) return;
+        float room = px * 4.5f, side = px * 9f;
+        if (x < keep.X - side || x > keep.Right + side || y < keep.Y - room || y > keep.Bottom + room) return;
+        y = keep.Y + keep.H / 2 < sh / 2 ? keep.Bottom + room : keep.Y - room;
+    }
+
+    /// <summary>
     /// Where the nose goes at the next change, and what it is: FLIP (straight back along the line, while burning or
     /// coasting to the flip) or TURN (along the next leg, from <paramref name="to"/> to <paramref name="after"/>, while
     /// braking for a route point, or burning a leg flown at speed). Zero with no change of heading ahead (arriving).

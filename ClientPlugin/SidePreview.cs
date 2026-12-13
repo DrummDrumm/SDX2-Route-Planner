@@ -491,9 +491,18 @@ internal static class SidePreview
         if (Path == null) return "No route to copy: pick a destination first.";
         string text = PlanText();
         if (string.IsNullOrEmpty(text)) return "The route can't be written out.";
-        try { VRage.Utils.MyClipboardHelper.SetClipboard(text); } catch (Exception e) { return "Can't copy: " + e.Message; }
+        var f = Plugin.Settings.CopyFormat;
+        try { VRage.Utils.MyClipboardHelper.SetClipboard(RoutePrint.As(text, f)); } catch (Exception e) { return "Can't copy: " + e.Message; }
         ok = true;
-        return "Route copied as a GPS list: each GPS line pastes into the GPS tab.";
+        return CopiedNote(f);
+    }
+
+    /// <summary>What to tell the pilot after a copy in that format.</summary>
+    public static string CopiedNote(RoutePrint.Format f)
+    {
+        return f == RoutePrint.Format.Navos ? "Route copied for NAVOS: paste it between a Journey's Start and End lines."
+            : f == RoutePrint.Format.Gps ? "Route copied as GPS lines."
+            : "Route copied as a GPS list: each GPS line pastes into the GPS tab.";
     }
 
 
@@ -972,7 +981,7 @@ internal static class SidePreview
     /// Flying by hand: your nose's marker and where to point it to burn onto the route's line (or brake along it, or
     /// correct a drift while coasting), projected through the game's camera. Drawing only.
     /// </summary>
-    private static bool DrawBurnGuide(RoutePath path, float sw, float sh, float px)
+    private static bool DrawBurnGuide(RoutePath path, float sw, float sh, float px, Box line = default)
     {
         var cam = Sandbox.Game.World.MySector.MainCamera;
         if (cam == null || path.Legs.Count == 0) return false;
@@ -989,6 +998,7 @@ internal static class SidePreview
         float margin = px * 2.5f, foot = sh * 0.21f; // edge marks stay above the game's toolbar and gauges
         BurnGuide.Project(ToCam(cam, Snap.ShipFwd), proj.M11, proj.M22, sw, sh, margin, out float nx, out float ny, out bool noseOn);
         BurnGuide.Project(ToCam(cam, aim), proj.M11, proj.M22, sw, sh, margin, foot, out float ax, out float ay, out bool aimOn);
+        if (!aimOn) BurnGuide.Clear(line, px, sh, ax, ref ay); // an edge mark and its label stay off the MANUAL line
         string after = n < path.Waypoints.Count ? (n + 1 < path.Waypoints.Count ? path.Waypoints[n + 1].Name : path.TargetName) : null;
         // how hard to thrust, and where the ship stops against the point at the slowing it has now
         var toPoint = real.Target - Snap.ShipPos;
@@ -1020,6 +1030,7 @@ internal static class SidePreview
         if (hasNext)
         {
             BurnGuide.Project(ToCam(cam, nextAim), proj.M11, proj.M22, sw, sh, margin, foot, out float qx, out float qy, out bool qOn);
+            if (!qOn) BurnGuide.Clear(line, px, sh, qx, ref qy);
             BurnGuide.DrawNext(canvas, px, qx, qy, qOn, nx, ny, nextLabel, nextWhen);
         }
         BurnGuide.Draw(canvas, px, nx, ny, noseOn, ax, ay, aimOn, phase, angle, nextText, pct, stop, bad);
@@ -1099,9 +1110,20 @@ internal static class SidePreview
             Snap.ShipPos, Snap.ShipVel, path.Distance, path.Eta, Snap.FnbTargetName, out string sub);
         BurnGuide.Style = hs.Cues;
         BurnGuide.Clock = Plugin.Now;
-        ManualGuide.Line(canvas, sw, sh * hs.HudY, px * 0.9f * hs.HudSize, text, sub, sw * hs.HudX, sh, n, path.Waypoints.Count + 1);
+        var line = ManualGuide.Line(canvas, sw, sh * hs.HudY, px * 0.9f * hs.HudSize, text, sub, sw * hs.HudX, sh, n, path.Waypoints.Count + 1);
         BurnGuide.LastTab = default;
-        return DrawBurnGuide(path, sw, sh, px * hs.HudSize);
+        return DrawBurnGuide(path, sw, sh, px * hs.HudSize, line);
+    }
+
+    /// <summary>Nothing but the game view is up: no pause menu, terminal, settings window or other screen over it.</summary>
+    private static bool GameViewClear()
+    {
+        try
+        {
+            var s = MyScreenManager.GetScreenWithFocus();
+            return s == null || s is Sandbox.Game.Gui.MyGuiScreenGamePlay || s.GetFriendlyName() == SharedCursor.Name;
+        }
+        catch { return true; }
     }
 
     private static void DrawAll(double now, double dt)
@@ -1122,11 +1144,12 @@ internal static class SidePreview
         if (navOpen) panelsDrawn = now;
 
         // flying the planned route by hand: the cues (not under the list, nor while the autopilot block flies)
-        bool noseDrawn = false, cues = path != null && Snap.HasShip && !navOpen && Plugin.Settings.FlightCues && !PbRoute.Flying;
+        bool clear = GameViewClear(); // not over the pause menu or another screen
+        bool noseDrawn = false, cues = clear && path != null && Snap.HasShip && !navOpen && Plugin.Settings.FlightCues && !PbRoute.Flying;
         bool hadCues = cuesSet; cuesSet = false;
         if (cues) noseDrawn = DrawCues(path, sw, sh, px);
         if (hadCues && !cuesSet) { cuesSet = true; ClearCues(); }
-        if (!noseDrawn && CrosshairHidden && !navOpen) DrawNose(sw, sh, px * Plugin.Settings.HudSize);
+        if (!noseDrawn && clear && CrosshairHidden && !navOpen) DrawNose(sw, sh, px * Plugin.Settings.HudSize);
 
         if (PlayGuard.Blocked) return; // AFK: no prompts or buttons
         var list = SideLayout.FnbList(sw, sh);

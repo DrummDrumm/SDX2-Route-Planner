@@ -121,8 +121,13 @@ internal sealed class PlanScreen : MyGuiScreenBase
 
     private void Copy()
     {
-        string text = Current();
-        try { MyClipboardHelper.SetClipboard(text); note = "Copied: " + text.TrimEnd('\n').Split('\n').Length + " lines on the clipboard."; }
+        var f = Plugin.Settings.CopyFormat;
+        string text = RoutePrint.As(Current(), f);
+        try
+        {
+            MyClipboardHelper.SetClipboard(text);
+            note = "Copied: " + text.TrimEnd('\n').Split('\n').Length + " lines on the clipboard" + (f == RoutePrint.Format.Navos ? ", as NAVOS Journey steps." : f == RoutePrint.Format.Gps ? ", as GPS lines." : ".");
+        }
         catch (Exception e) { note = "Can't copy: " + e.Message; }
         box = null;
         RecreateControls(false);

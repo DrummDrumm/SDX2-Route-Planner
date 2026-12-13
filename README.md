@@ -97,6 +97,17 @@ server.
 The Route Plan has **COPY GPS LIST** and **VIEW TEXT** (a window showing the list, with its own copy button).
 Ctrl+Shift+M copies it too. Nothing is written anywhere but your clipboard.
 
+**Copy route as** (settings, Route tab) picks what goes on the clipboard:
+
+- **Flight list** (the default): the planner's own list, with stop and through, speeds and thrust. The Route Autopilot
+  script below flies it, and it reads well by hand.
+- **NAVOS Journey**: one line per point for the NAVOS script's Journey, `<speed> true GPS:name:x:y:z: [thrust]`.
+  Paste the lines between a route's Start and End lines (`[Journey1 Start]` ... `[Journey1 End]`) in the NAVOS
+  block's Custom Data, then run `journey load Journey1` and `journey start`. Every point is a stop, the speed is the
+  route's top speed (or a point's cap), and the thrust figure is the route's burn share. NAVOS adds its own side
+  offset to the last point.
+- **GPS lines**: the points alone, one `GPS:name:x:y:z:` per line, for the GPS tab or any other script.
+
 The list in the VIEW TEXT window can be edited. **Apply to route** makes the edited list the planner's route, and
 the System Map then draws it:
 

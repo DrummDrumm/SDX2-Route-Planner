@@ -266,6 +266,8 @@ internal sealed class SettingsScreen : MyGuiScreenBase
         Check("Flight cues", "With a route planned and Flip and Burn's list closed: a line saying which point you are flying to, and markers for your nose and where to point it to burn, coast or brake along the route.", s.FlightCues, v => s.FlightCues = v);
         Combo("Cue style", "Minimal: the nose marker, the aim mark and its label. Active: adds brackets that close in as you line up, an angle ring, moving chevrons, a thrust gauge, a velocity box and the route's points under the MANUAL line. Docking: the same drawn like Docking Solutions' cues, with a dotted line through nested boxes, the turn in words and a segmented thrust bar.",
             new List<string> { "Minimal", "Active", "Docking" }, (int)s.Cues, i => s.CueStyle = ((BurnGuide.CueStyle)i).ToString());
+        Combo("Copy route as", "What the copy key and the COPY buttons put on your clipboard. Flight list: the planner's own list, with stop and through and the speeds, for the Route Autopilot script or to read. NAVOS Journey: one line per point (speed, stop, GPS, thrust) to paste between a Journey's Start and End lines in a NAVOS block's Custom Data; every point is a stop. GPS lines: the points alone, for the GPS tab or any other script.",
+            new List<string> { "Flight list", "NAVOS Journey", "GPS lines" }, (int)s.CopyFormat, i => s.CopyAs = ((RoutePrint.Format)i).ToString());
         Check("Nose marker for the crosshair", "While seated: replace the game's crosshair with the nose marker.", s.HideCrosshair, v => s.HideCrosshair = v);
         Slider("Manual line across", s.HudX, 0f, 1f, v => s.HudX = v, v => (v * 100).ToString("0", CultureInfo.InvariantCulture) + "%");
         Slider("Manual line down", s.HudY, 0f, 0.95f, v => s.HudY = v, v => (v * 100).ToString("0", CultureInfo.InvariantCulture) + "%");
@@ -634,8 +636,23 @@ internal sealed class SettingsScreen : MyGuiScreenBase
         y += RowH * 0.8f;
     }
 
+    /// <summary>A tooltip broken into lines of about 70 characters, so a long one stays on the screen.</summary>
+    internal static string Wrap(string tip, int width = 70)
+    {
+        if (tip == null || tip.Length <= width || tip.IndexOf('\n') >= 0) return tip;
+        var sb = new StringBuilder(); int col = 0;
+        foreach (string w in tip.Split(' '))
+        {
+            if (col > 0 && col + 1 + w.Length > width) { sb.Append('\n'); col = 0; }
+            else if (col > 0) { sb.Append(' '); col++; }
+            sb.Append(w); col += w.Length;
+        }
+        return sb.ToString();
+    }
+
     private void Label(string text, string tip)
     {
+        tip = Wrap(tip);
         var l = new MyGuiControlLabel(new Vector2(labelX + 0.01f, y), text: text, textScale: 0.75f, originAlign: MyGuiDrawAlignEnum.HORISONTAL_LEFT_AND_VERTICAL_CENTER);
         if (tip != null) l.SetToolTip(tip);
         Controls.Add(l);
@@ -643,6 +660,7 @@ internal sealed class SettingsScreen : MyGuiScreenBase
 
     private void Check(string text, string tip, bool value, Action<bool> set)
     {
+        tip = Wrap(tip);
         Label(text, tip);
         var c = new MyGuiControlCheckbox(new Vector2(controlX, y), toolTip: tip, isChecked: value, originAlign: MyGuiDrawAlignEnum.HORISONTAL_LEFT_AND_VERTICAL_CENTER);
         c.IsCheckedChanged += cb => { try { set(cb.IsChecked); } catch (Exception e) { Plugin.LogThrottled("setting failed: " + e.Message); } };
@@ -652,6 +670,7 @@ internal sealed class SettingsScreen : MyGuiScreenBase
 
     private MyGuiControlSlider Slider(string text, float value, float min, float max, Action<float> set, Func<float, string> show, string tip = null)
     {
+        tip = Wrap(tip);
         Label(text, tip);
         var sl = new MyGuiControlSlider(new Vector2(controlX, y), min, max, SliderW, value, toolTip: tip, originAlign: MyGuiDrawAlignEnum.HORISONTAL_LEFT_AND_VERTICAL_CENTER);
         sl.Value = value;
@@ -664,6 +683,7 @@ internal sealed class SettingsScreen : MyGuiScreenBase
 
     private void Combo(string text, string tip, IList<string> items, int selected, Action<int> set)
     {
+        tip = Wrap(tip);
         Label(text, tip);
         var c = new MyGuiControlCombobox(new Vector2(controlX, y), new Vector2(SliderW + 0.06f, 0.04f), toolTip: tip, originAlign: MyGuiDrawAlignEnum.HORISONTAL_LEFT_AND_VERTICAL_CENTER);
         for (int i = 0; i < items.Count; i++) c.AddItem(i, items[i], sort: false);

@@ -92,6 +92,70 @@ public static class RoutePrint
         return sb.ToString();
     }
 
+    /// <summary>What the copy puts on the clipboard: the planner's flight list, lines for NAVOS's Journey, or GPS lines alone.</summary>
+    public enum Format { FlightList, Navos, Gps }
+
+    public static Format FormatOf(string s) => Enum.TryParse<Format>(s, true, out var f) ? f : Format.FlightList;
+
+    /// <summary>A flight list (the text <see cref="GpsList"/> writes, with the pilot's edits) in the format asked for.
+    /// A list that can't be read comes back as it is.</summary>
+    public static string As(string flightList, Format f) =>
+        f == Format.Navos ? Journey(flightList) ?? flightList : f == Format.Gps ? PlainGps(flightList) ?? flightList : flightList;
+
+    /// <summary>
+    /// The flight list as steps for the NAVOS script's Journey: one line per point,
+    /// <code>&lt;speed&gt; &lt;stop&gt; GPS:name:x:y:z: [thrust 0-1]</code>
+    /// to paste between a route's Start and End lines in that block's Custom Data (the markers are not written, so the
+    /// lines go into whichever route the pilot picks). Speed is the list's top speed, or the point's cap when lower.
+    /// Every point is a stop: NAVOS flies a point marked false at the line's speed for the whole leg and ends the
+    /// journey unless it passes within 100 m, so the planner's turn speeds have no equal there. Waits, facings and
+    /// "within" are left out. Null when the list can't be read or has no points.
+    /// </summary>
+    public static string Journey(string flightList)
+    {
+        var r = FlightList.Parse(flightList);
+        if (r.Error != null || r.Points.Count == 0) return null;
+        double top = r.Top > 0 ? r.Top : 50000;
+        var sb = new StringBuilder();
+        sb.Append("// Route to ").Append(Name(r.Points[r.Points.Count - 1].Name)).Append(", ").Append(r.Points.Count)
+          .Append(r.Points.Count == 1 ? " point" : " points").Append(". Paste between a Journey's Start and End lines.\n");
+        for (int i = 0; i < r.Points.Count; i++)
+        {
+            var w = r.Points[i];
+            double speed = top, cap = Cap(w.Terms);
+            if (cap > 0 && cap < speed) speed = cap;
+            sb.Append(Math.Floor(Math.Max(1, speed)).ToString("0", Inv)).Append(" true ");
+            sb.Append("GPS:").Append(i + 1).Append(' ').Append(Name(w.Name)).Append(':').Append(G(w.Pos.X)).Append(':').Append(G(w.Pos.Y)).Append(':').Append(G(w.Pos.Z)).Append(':');
+            if (r.Burn > 0 && r.Burn < 100) sb.Append(' ').Append(Math.Max(0.01, r.Burn / 100).ToString("0.##", Inv));
+            sb.Append('\n');
+        }
+        return sb.ToString();
+    }
+
+    /// <summary>The flight list as GPS lines alone, in flight order: nothing but GPS:name:x:y:z: per point, for the
+    /// game's GPS tab or any script that takes GPS lines. Null when the list can't be read or has no points.</summary>
+    public static string PlainGps(string flightList)
+    {
+        var r = FlightList.Parse(flightList);
+        if (r.Error != null || r.Points.Count == 0) return null;
+        var sb = new StringBuilder();
+        for (int i = 0; i < r.Points.Count; i++)
+        {
+            var w = r.Points[i];
+            sb.Append("GPS:").Append(i + 1).Append(' ').Append(Name(w.Name)).Append(':').Append(G(w.Pos.X)).Append(':').Append(G(w.Pos.Y)).Append(':').Append(G(w.Pos.Z)).Append(":\n");
+        }
+        return sb.ToString();
+    }
+
+    /// <summary>The cap among a point's terms ("cap 800 wait 60"), m/s; 0: none.</summary>
+    private static double Cap(string terms)
+    {
+        var t = (terms ?? "").Split(' ');
+        for (int i = 0; i + 1 < t.Length; i++)
+            if (t[i] == "cap" && double.TryParse(t[i + 1], NumberStyles.Float, Inv, out double v) && v > 0) return v;
+        return 0;
+    }
+
     /// <summary>Which points go in the list: all but the curve points a straight line between their neighbours
     /// replaces within <paramref name="slack"/> metres.</summary>
     private static bool[] KeptPoints(RouteExport.Parsed r, V3 start, double slack)
