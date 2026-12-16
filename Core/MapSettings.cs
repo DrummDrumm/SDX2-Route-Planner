@@ -24,8 +24,14 @@ public sealed class MapSettings
     /// <summary>Keep F&amp;B's N list open when you pick a destination (it closes by itself otherwise).</summary>
     public bool KeepNavOpen = true;
     /// <summary>Preview window beside the N list: right (default) or left.</summary>
-    public bool PreviewLeft = false;
+    /// <summary>Which side of the N list the Route Plan goes: 0 the side away from the System Map's map window (left
+    /// without it), 1 left, 2 right.</summary>
+    public int PlanSide = 0;
     public float PreviewSize = 1f;
+    /// <summary>The Route Plan's top-left as fractions of the display, dragged there in the settings' screen layout; -1: beside the N list.</summary>
+    public float PlanX = -1, PlanY = -1;
+    /// <summary>The Route Plan's size (0.6 to 1.5; 1 = as made).</summary>
+    public float PlanScale = 1f;
     /// <summary>The side preview stays centred on your ship (its FOLLOW button). On at the start of each session; not saved.</summary>
     public bool PreviewFollow = true;
     /// <summary>While a view follows your ship it turns so your forward movement points up the screen (U in the full map).</summary>
@@ -145,8 +151,11 @@ public sealed class MapSettings
                     case "ApParabolic": s.Limits.Parabolic = B(v, false); break;
                     case "ApThrustPct": s.Limits.ThrustPct = Math.Max(RouteLimits.MinThrustPct, Math.Min(100, D(v, 100))); break;
                     case "ApBrakePct": s.Limits.BrakePct = Math.Max(RouteLimits.MinThrustPct, Math.Min(100, D(v, 100))); break;
-                    case "PreviewLeft": s.PreviewLeft = B(v, false); break;
+                    case "PlanSide": s.PlanSide = Math.Max(0, Math.Min(2, (int)D(v, 0))); break;
                     case "PreviewSize": s.PreviewSize = (float)D(v, 1); break;
+                    case "PlanX": s.PlanX = (float)D(v, -1); break;
+                    case "PlanY": s.PlanY = (float)D(v, -1); break;
+                    case "PlanScale": s.PlanScale = (float)D(v, 1); break;
                     case "Pip": s.Pip = B(v, false); break;
                     case "PipCorner": s.PipCorner = SideLayout.Corner(v) ?? "TR"; break;
                     case "PipThirdPerson": s.PipThirdPerson = B(v, false); break;
@@ -204,6 +213,9 @@ public sealed class MapSettings
         s.OffsetKm = double.IsNaN(s.OffsetKm) ? 3 : Math.Max(0.5, Math.Min(20, s.OffsetKm));
         s.PreviewSize = Math.Max(0.5f, Math.Min(1.5f, float.IsNaN(s.PreviewSize) ? 1 : s.PreviewSize));
         s.PipSize = Math.Max(0.5f, Math.Min(2f, float.IsNaN(s.PipSize) ? 1 : s.PipSize));
+        s.PlanScale = Math.Max(0.6f, Math.Min(1.5f, float.IsNaN(s.PlanScale) ? 1 : s.PlanScale));
+        if (float.IsNaN(s.PlanX) || float.IsNaN(s.PlanY) || s.PlanX < 0 || s.PlanY < 0) s.PlanX = s.PlanY = -1;
+        else { s.PlanX = Math.Min(0.95f, s.PlanX); s.PlanY = Math.Min(0.95f, s.PlanY); }
         return s;
     }
 
@@ -213,7 +225,7 @@ public sealed class MapSettings
         sb.AppendLine("# Protogen Systems Map Companion Route Planner settings. Keys are Ctrl/Shift/Alt plus a game key name (M, F8, OemQuestion...), or None.");
         void L(string k, object v) => sb.Append(k).Append('=').AppendLine(Convert.ToString(v, CultureInfo.InvariantCulture));
         L("KeyMap", KeyMap); L("KeyPlan", KeyPlan); L("KeyPin", KeyPin); L("KeyCopy", KeyCopy); L("KeySettings", KeySettings); L("KeyPanel", KeyPanel); L("PanelRight", PanelRight);
-        L("OnlyInCockpit", OnlyInCockpit); L("FollowHeading", FollowHeading); L("ShipIconFromShip", ShipIconFromShip); L("ShipIconSide", ShipIconSide); L("PerShip", PerShip); L("FlightCues", FlightCues); L("CueStyle", Cues.ToString()); L("CopyAs", CopyFormat.ToString()); L("HideCrosshair", HideCrosshair); L("HudX", HudX); L("HudY", HudY); L("HudSize", HudSize); L("Ultra", Ultra); L("DefaultGridKm", DefaultGridKm); L("ShowMapWithNav", ShowMapWithNav); L("KeepNavOpen", KeepNavOpen); L("PreviewLeft", PreviewLeft); L("PreviewSize", PreviewSize); L("Theme", Theme);
+        L("OnlyInCockpit", OnlyInCockpit); L("FollowHeading", FollowHeading); L("ShipIconFromShip", ShipIconFromShip); L("ShipIconSide", ShipIconSide); L("PerShip", PerShip); L("FlightCues", FlightCues); L("CueStyle", Cues.ToString()); L("CopyAs", CopyFormat.ToString()); L("HideCrosshair", HideCrosshair); L("HudX", HudX); L("HudY", HudY); L("HudSize", HudSize); L("Ultra", Ultra); L("DefaultGridKm", DefaultGridKm); L("ShowMapWithNav", ShowMapWithNav); L("KeepNavOpen", KeepNavOpen); L("PlanSide", PlanSide); L("PreviewSize", PreviewSize); L("PlanX", PlanX); L("PlanY", PlanY); L("PlanScale", PlanScale); L("Theme", Theme);
         L("Pip", Pip); L("PipCorner", PipCorner); L("PipSize", PipSize); L("PipThirdPerson", PipThirdPerson); L("PipSpeedZoom", PipSpeedZoom);
         L("AvoidBodies", AvoidBodies); L("AvoidFields", AvoidFields); L("OffsetKm", OffsetKm);
         L("ApMaxSpeed", Limits.MaxSpeed); L("ApParabolic", Limits.Parabolic); L("ApThrustPct", Limits.ThrustPct);

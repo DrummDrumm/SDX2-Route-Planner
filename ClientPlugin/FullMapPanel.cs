@@ -121,7 +121,7 @@ internal static class FullMapPanel
             else empty = false;
             var full = MyGuiManager.GetFullscreenRectangle();
             float sw = full.Width, sh = full.Height, px = Math.Max(14f, sh / 52f), margin = sh * 0.022f;
-            float w = Math.Min(px * 30, sw * 0.3f), x = Plugin.Settings.PreviewLeft ? sw - margin - w : margin, y = sh * 0.08f;
+            float w = Math.Min(px * 30, sw * 0.3f), x = Plugin.Settings.PlanSide == 2 ? sw - margin - w : margin, y = sh * 0.08f;
             var input = MyInput.Static;
             bool focus = input != null && MyScreenManager.GetScreenWithFocus() == __instance;
             Cursor(out float mx, out float my);
@@ -132,7 +132,7 @@ internal static class FullMapPanel
                 // destination; pressed again, that goes away)
                 string label = empty ? "CLOSE ROUTE PLAN" : "ROUTE PLAN";
                 float bw = canvas.TextWidth(label, px) + px * 2.4f, bh = px * 1.9f;
-                var b = new Box(Plugin.Settings.PreviewLeft ? sw - margin - bw : margin, y, bw, bh);
+                var b = new Box(Plugin.Settings.PlanSide == 2 ? sw - margin - bw : margin, y, bw, bh);
                 box = b;
                 if (ui.Button(b, label, px, empty ? PlanPanel.Dim : PlanPanel.Go))
                 {

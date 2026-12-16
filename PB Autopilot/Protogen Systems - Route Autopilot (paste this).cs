@@ -1,6 +1,8 @@
 // Protogen Systems - Route Autopilot v1 - flies a flight list you put in this block's Custom Data.
 // This is the short form for pasting into the block (the game's editor takes 100,000 characters).
-// The instructions are at the top of the full script, "Protogen Systems - Route Autopilot.cs".
+// Instructions: the Steam Workshop page, or the full script with comments, "Protogen Systems - Route Autopilot.cs",
+// at github.com/DrummDrumm/SDX2-Route-Planner (PB Autopilot folder). Quick start: put a flight list in this
+// block's Custom Data under its Flight List tag and run the block with the argument  go
 static string ListHeader = "[Flight List]", ConfigHeader = "[SDX2 Autopilot Config]", LogHeader = "[SDX2 Turn Log]";
 static string StatusHeader = "[Status]";
 const string ListEnd = " Flight List]", ConfigEnd = " Config]", LogEnd = " Log]", StatusEnd = " Status]";

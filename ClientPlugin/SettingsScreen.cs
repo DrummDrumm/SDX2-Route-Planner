@@ -239,18 +239,24 @@ internal sealed class SettingsScreen : MyGuiScreenBase
         Check("Only in a cockpit", "Show the Route Plan only while seated (cockpit, seat or remote control). The keys work only there too.",
             s.OnlyInCockpit, v => s.OnlyInCockpit = v);
         Check("Keep the N list open on a pick", "Flip and Burn closes its N list when you pick a destination; with this on the plugin opens it again, so the Route Plan stays up.", s.KeepNavOpen, v => s.KeepNavOpen = v);
-        Check("Panel on the right", "Put the Route Plan on the right of the N list instead of the left.", s.PreviewLeft, v => s.PreviewLeft = v);
+        Combo("Route Plan side", "Which side of the N list the Route Plan goes. Opposite the map: the side away from the System Map's map window (left if that plugin isn't loaded). Dragging it in the screen layout puts it where it is dropped instead; picking a side here, or right-clicking it there, puts it back beside the list.",
+            new List<string> { "Opposite the map", "Left of the N list", "Right of the N list" }, s.PlanSide, i => { s.PlanSide = i; SidePreview.PlanBesideList(); });
         Section("SCREEN LAYOUT");
         {
             // the screen in small: where the Route Plan sits, and the other plugins' panels, so they can be kept apart
-            const string tip = "The screen in small. Filled: where the Route Plan sits (faint while not shown). Blue outlines: the HUD panels of the other Protogen Systems plugins that are loaded; each is moved in its own plugin's settings. Dashed: what only comes up for a while. Grey: the game's own HUD (in a world).";
-            float pw = 0.24f;
+            const string tip = "The screen in small. Drag the Route Plan (filled) to place it, and the wheel over it sizes it; right-click it to put it back beside the N list. Blue outlines: the HUD panels of the other Protogen Systems plugins that are loaded; the ones that allow it (bright) drag and size here too, the rest in their own plugin's settings. Dashed: what only comes up for a while. Grey: the game's own HUD (in a world).";
+            // as wide as the window allows, down to the rows at the bottom
             var full = MyGuiManager.GetFullscreenRectangle();
             var unit = MyGuiManager.GetScreenSizeFromNormalizedSize(new Vector2(1, 1));
-            float ph = pw * full.Height / Math.Max(1f, full.Width) * (unit.X / Math.Max(1f, unit.Y));
-            layoutPreview = new Vector3(labelX + 0.01f, y - RowH * 0.3f, pw);
+            float ratio = full.Height / Math.Max(1f, full.Width) * (unit.X / Math.Max(1f, unit.Y));
+            float room = H / 2 - 0.125f - RowH * 2.0f - y;
+            float pw = Math.Max(0.24f, Math.Min(W - 0.06f, room / Math.Max(0.1f, ratio)));
+            float ph = pw * ratio;
+            layoutPreview = new Vector3(-pw / 2, y - RowH * 0.3f, pw);
             y += ph + RowH * 0.1f;
-            Label("Blue: other plugins.  Dashed: temporary.  Grey: game HUD.", tip);
+            Label("Drag: move.  Wheel: size.  Right-click the Route Plan: back beside the N list.", tip);
+            y += RowH * 0.7f;
+            Label("Bright blue: other plugins, movable here.  Dim blue: moved in their own settings.  Dashed: temporary.  Grey: game HUD.", tip);
             y += RowH * 0.7f;
         }
         EndColumn();
@@ -402,20 +408,98 @@ internal sealed class SettingsScreen : MyGuiScreenBase
         var blue = MapColor.Rgb(0x4FA8FF);
         var others = HudAreas.Others();
         layoutLabels.Clear();
-        // the game's own HUD first, in grey with no names; then the other plugins' panels, the map's own on top
+        layoutHits.Clear();
+        layoutScreen = screen;
+        // the game's own HUD first, in grey with no names; then the other plugins' panels (bright where they can be
+        // moved from here), ours on top
         foreach (var a in others)
             if (a.Item1 == HudAreasVanilla.Owner) LayoutArea(screen, a.Item3, null, MapColor.Rgb(0x8A9099), a.Item4, false, a.Item6, px);
         foreach (var a in others)
-            if (a.Item1 != HudAreasVanilla.Owner && a.Item3.Z * a.Item3.W <= 0.9f) // (not what fills the screen: it is only up when the rest is covered anyway)
-                LayoutArea(screen, a.Item3, a.Item1 + ": " + a.Item2, blue, a.Item4, false, a.Item6, px);
-        // the map's own at full strength whether up or not: with this window open nothing of it is drawn, and these
-        // are what is being placed here
-        foreach (var a in HudAreas.Temporary()) LayoutArea(screen, a.Item2, a.Item1, th.Accent, true, false, true, px);
+        {
+            if (a.Item1 == HudAreasVanilla.Owner || a.Item3.Z * a.Item3.W > 0.9f) continue; // (not what fills the screen: it is only up when the rest is covered anyway)
+            bool movable = HudAreas.CanMove(a.Item1);
+            var r = Placed(a.Item1, a.Item2, a.Item3);
+            var b = LayoutArea(screen, r, a.Item1 + ": " + a.Item2, movable ? MapColor.Rgb(0x7FC4FF) : blue, a.Item4 || movable, false, a.Item6, px);
+            if (movable) layoutHits.Add(new LayoutHit { Owner = a.Item1, Name = a.Item2, Rect = r, Box = b });
+        }
+        // ours at full strength whether up or not: with this window open nothing of it is drawn, and these are what is
+        // being placed here
+        foreach (var a in HudAreas.Temporary())
+        {
+            var r = Placed(null, a.Item1, a.Item2);
+            var b = LayoutArea(screen, r, a.Item1, th.Accent, true, true, false, px);
+            if (a.Item1 == "Route panel") layoutHits.Add(new LayoutHit { Owner = null, Name = a.Item1, Rect = r, Box = b });
+        }
         foreach (var a in HudAreas.Mine()) LayoutArea(screen, a.Item2, a.Item1, th.Accent, true, true, false, px);
     }
 
-    /// <summary>One area in the picture. dashed: something that only comes up for a while (never filled).</summary>
-    private void LayoutArea(Box screen, Vector4 r, string name, MapColor col, bool shown, bool fill, bool dashed, float px)
+    /// <summary>An area that can be dragged in the picture: whose (null: ours), its name, where it is, its box on screen.</summary>
+    private struct LayoutHit { public string Owner, Name; public Vector4 Rect; public Box Box; }
+    private readonly List<LayoutHit> layoutHits = new List<LayoutHit>();
+    private Box layoutScreen;
+    private bool dragging;
+    private LayoutHit dragHit;
+    private Vector2 dragFrom;
+    private Vector4 dragRect;
+    // just dropped: drawn where it was dropped until the plugin reports its new place (other plugins are asked 4 times a second)
+    private string heldOwner, heldName;
+    private Vector4 heldRect;
+    private DateTime heldUntil;
+
+    /// <summary>Where an area is drawn: being dragged, just dropped, or where its plugin says.</summary>
+    private Vector4 Placed(string owner, string name, Vector4 r)
+    {
+        if (dragging && dragHit.Owner == owner && dragHit.Name == name) return dragRect;
+        if (heldName == name && heldOwner == owner && DateTime.UtcNow < heldUntil) return heldRect;
+        return r;
+    }
+
+    /// <summary>
+    /// The mouse in the screen layout: a press on a movable area drags it, letting go puts it there; the wheel over one
+    /// sizes it; a right-click on the Route Plan puts it back beside the N list.
+    /// </summary>
+    private void LayoutMouse()
+    {
+        var input = MyInput.Static;
+        if (input == null || layoutPreview == null || layoutScreen.W <= 0) { dragging = false; return; }
+        var m = MyGuiManager.GetScreenCoordinateFromNormalizedCoordinate(MyGuiManager.MouseCursorPosition);
+        if (dragging)
+        {
+            var r = dragHit.Rect;
+            if (input.IsLeftMousePressed())
+            {
+                float dx = (m.X - dragFrom.X) / layoutScreen.W, dy = (m.Y - dragFrom.Y) / layoutScreen.H;
+                dragRect = new Vector4(MathHelper.Clamp(r.X + dx, 0, Math.Max(0, 1 - r.Z)), MathHelper.Clamp(r.Y + dy, 0, Math.Max(0, 1 - r.W)), r.Z, r.W);
+            }
+            else { dragging = false; Drop(dragHit, dragRect); }
+            return;
+        }
+        LayoutHit? over = null;
+        for (int i = layoutHits.Count - 1; i >= 0; i--)
+            if (layoutHits[i].Box.Contains(m.X, m.Y)) { over = layoutHits[i]; break; }
+        if (!(over is LayoutHit h)) return;
+        if (input.IsNewLeftMousePressed()) { dragging = true; dragHit = h; dragFrom = new Vector2(m.X, m.Y); dragRect = h.Rect; return; }
+        if (input.IsNewRightMousePressed() && h.Owner == null) { SidePreview.PlanBesideList(); heldName = null; return; }
+        int wheel = input.DeltaMouseScrollWheelValue();
+        if (wheel != 0)
+        {
+            float k = wheel > 0 ? 1.08f : 1 / 1.08f;
+            var r = h.Rect;
+            float w = Math.Min(1, r.Z * k), hh = Math.Min(1, r.W * k);
+            Drop(h, new Vector4(Math.Min(r.X, 1 - w), Math.Min(r.Y, 1 - hh), w, hh));
+        }
+    }
+
+    /// <summary>Puts an area where it was dropped: ours by the setting, another plugin's through the shared HUD areas.</summary>
+    private void Drop(LayoutHit h, Vector4 rect)
+    {
+        heldOwner = h.Owner; heldName = h.Name; heldRect = rect; heldUntil = DateTime.UtcNow.AddSeconds(0.6);
+        if (h.Owner == null) SidePreview.MovePlan(rect);
+        else if (!HudAreas.Move(h.Owner, h.Name, rect)) heldName = null;
+    }
+
+    /// <summary>One area in the picture (its box returned). dashed: something that only comes up for a while (never filled).</summary>
+    private Box LayoutArea(Box screen, Vector4 r, string name, MapColor col, bool shown, bool fill, bool dashed, float px)
     {
         // kept inside the picture, whatever a plugin reports
         float x0 = Math.Max(0, Math.Min(1, r.X)), y0 = Math.Max(0, Math.Min(1, r.Y));
@@ -425,7 +509,7 @@ internal sealed class SettingsScreen : MyGuiScreenBase
         float k = shown ? 0.87f : 0.6f, kText = shown ? 0.95f : 0.73f;
         if (fill && !dashed) previewCanvas.Rect(b.X, b.Y, b.W, b.H, col.WithAlpha(0.22f * k));
         LayoutFrame(b, col.WithAlpha(k), Math.Max(1f, px / 9f), dashed ? Math.Max(3f, px * 0.45f) : 0);
-        if (string.IsNullOrEmpty(name)) return;
+        if (string.IsNullOrEmpty(name)) return b;
         // the name starts in its box and is cut short at the picture's edge (not pushed over the boxes to its left);
         // two names never share a place
         float tx = Math.Max(screen.X + 2, Math.Min(b.X + 3, screen.Right - px * 4)), avail = screen.Right - 2 - tx;
@@ -440,10 +524,11 @@ internal sealed class SettingsScreen : MyGuiScreenBase
         if (LabelClash(tx, ty, tw, lh))
         {
             ty = Math.Max(screen.Y + 2, Math.Min(b.Bottom - lh - 1, screen.Bottom - lh));
-            if (LabelClash(tx, ty, tw, lh)) return;
+            if (LabelClash(tx, ty, tw, lh)) return b;
         }
         layoutLabels.Add(new Box(tx, ty, tw, lh));
         previewCanvas.Text(name, tx, ty, px, col.WithAlpha(kText));
+        return b;
     }
 
     private bool LabelClash(float x, float y, float w, float h)
@@ -492,7 +577,8 @@ internal sealed class SettingsScreen : MyGuiScreenBase
     private void ResetDefaults()
     {
         var s = Plugin.Settings; var d = new MapSettings();
-        s.OnlyInCockpit = d.OnlyInCockpit; s.KeepNavOpen = d.KeepNavOpen; s.PreviewLeft = d.PreviewLeft;
+        s.OnlyInCockpit = d.OnlyInCockpit; s.KeepNavOpen = d.KeepNavOpen; s.PlanSide = d.PlanSide;
+        s.PlanX = d.PlanX; s.PlanY = d.PlanY; s.PlanScale = d.PlanScale;
         s.Theme = d.Theme; s.Palettes.Clear(); s.Colors.Clear(); s.ApplyLook();
         s.Ultra = d.Ultra; SidePreview.ApplyQuality(d.Ultra);
         s.AvoidBodies = d.AvoidBodies; s.AvoidFields = d.AvoidFields; s.OffsetKm = d.OffsetKm; RouteExport.Offset = d.OffsetKm * 1000;
@@ -537,7 +623,12 @@ internal sealed class SettingsScreen : MyGuiScreenBase
             catch (Exception e) { cursorCapture = false; Plugin.LogThrottled("key binding failed: " + e.Message); RecreateControls(false); }
             return;
         }
-        if (capturing == null) { base.HandleInput(receivedFocusInThisUpdate); return; }
+        if (capturing == null)
+        {
+            try { LayoutMouse(); } catch (Exception e) { dragging = false; Plugin.LogThrottled("screen layout drag failed: " + e.Message); }
+            base.HandleInput(receivedFocusInThisUpdate);
+            return;
+        }
         var input = MyInput.Static;
         if (input == null || receivedFocusInThisUpdate) return;
         try

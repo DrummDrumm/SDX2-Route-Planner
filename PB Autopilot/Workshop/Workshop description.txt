@@ -1,0 +1,76 @@
+[h1]Protogen Systems - Route Autopilot[/h1]
+A programmable block script for [b]Sigma Draconis Expanse 2 (SDX2)[/b] that flies a flight list: a plain list of GPS points you put in the block's Custom Data. It burns, coasts, flips and brakes with the ship's fusion drives, passes "through" points without stopping and comes to rest on "stop" points.
+
+The [b]Protogen Systems Map Companion Route Planner[/b] plugin (Pulsar, PluginHub) writes these lists for you: COPY GPS LIST in its Route Plan, then paste. You can also type a list by hand. The plugin never writes to the block or runs it; you paste the list and run the script yourself.
+
+[h2]What the ship needs[/h2]
+[list]
+[*]A cockpit or remote control.
+[*]Gyros: the RCS Control Computer or braced gyros.
+[*]Its fusion drives (sdx_drive*) all facing one way, as SDX2 requires anyway. Only the drives push the ship along; RCS thrusters are left to turning and the dampeners.
+[*]On SDX2, scripts need script access: ask in the server's support channel first.
+[/list]
+
+[h2]Quick start[/h2]
+[olist]
+[*]Load this script into a programmable block on the ship and run it once. It sets out its Custom Data with a Flight List tag at the top (named after the block: a block named Nav uses [Nav Flight List]).
+[*]Paste or type the flight list under that tag.
+[*]Run the block with the argument [b]go[/b] ([b]go 3[/b] starts at the list's third point). It reads its Custom Data by itself whenever it changes.
+[/olist]
+
+[h2]The flight list[/h2]
+[code]
+top 20000
+burn 60
+brake 80
+GPS:1 through 1850 within 2000 Rally:x:y:z:
+GPS:2 through within 2000 cap 800 Gate:x:y:z:
+GPS:3 stop within 500 wait 60 face next Dock:x:y:z:
+[/code]
+[list]
+[*][b]top[/b] top speed for the route, m/s. [b]burn[/b] / [b]brake[/b] the share of the drives' thrust for speeding up / slowing down, %.
+[*]One GPS line per point, flown top to bottom. The name starts with [b]stop[/b] (come to rest there) or [b]through[/b] (pass it while turning for the next point; [b]through 1850[/b] = no faster than 1850 m/s there). The last point is always a stop.
+[*]Per point: [b]within 2000[/b] how close counts as reached; [b]cap 800[/b] no faster than 800 m/s on the leg to it; [b]burn 40[/b] / [b]brake 60[/b] thrust shares for that leg; [b]wait 60[/b] stay 60 s on a stop; [b]face next / ahead / back[/b] turn the nose on a stop.
+[*]Lines starting with # are notes. Changing the list while flying starts the new list from its first point.
+[/list]
+The script doesn't know where worlds, asteroids or other ships are: the points you give it are the route.
+
+[h2]Taking over[/h2]
+[list]
+[*]Touch any movement or turn control in a seat and it lets go at once. A short nudge (under 2 s) and it takes the ship back when you let go; held 2 s, or the dampeners switched on, and it goes to manual with the route held. Run [b]go[/b] to fly on, [b]manual[/b] to end it.
+[*]Put the block on the cockpit's toolbar with Run and [b]manual[/b] for a one-key takeover, and another slot with [b]go[/b] to resume.
+[/list]
+
+[h2]Other commands (toolbar)[/h2]
+[list]
+[*][b]prograde[/b] / [b]retrograde[/b]: turn and hold the drives along / against your travel.
+[*][b]brake[/b]: turn retrograde, burn down to 50 m/s, then dampeners on.
+[*][b]approach [m][/b]: with a ship locked in WeaponCore, fly to 500 m (or [m]) from it, matched to its drift, and stop. Meant for a disabled ship; it doesn't steer round anything.
+[*][b]match [m][/b]: match the locked ship's speed and direction and keep the range (never under 3.5 km), until you end it.
+[*][b]throttle[/b]: you steer, it sets the drives' thrust to what the flight list's burn and flip call for.
+[/list]
+
+[h2]Settings[/h2]
+Optional, in the Config section of Custom Data ([Nav Config] for a block named Nav):
+[code]
+TurnRate=3        most it asks of the gyros, rad/s
+BrakeMargin=0.8   share of max acceleration planned for stops and turns
+MaxSpeed=0        m/s, 0 = the flight list's top
+FlipBuffer=10     seconds added to the flip time, so it brakes a little sooner
+DriveGroup=       block group of fusion drives to use (empty: all facing the main way)
+TakeoverAfter=2   seconds of input before it turns to manual
+LowWater=1        brakes to rest when the tanks are down to what stopping burns
+TurnLog=0         1 = log the turns in Custom Data for a test flight
+[/code]
+
+[h2]On the server[/h2]
+[list]
+[*]Runs every 10 ticks while flying and every 100 while idle, with no block scans per tick, to stay well inside SDX2's programmable block limit.
+[*]Grids more than 25 km from any player are concealed: their scripts and thrusters stop while the ship keeps drifting. Stay with the ship.
+[*]Crossing a sector border is a Nexus transfer to another server, and the script can't tell it happened: stay in the seat through it, and check it's still flying afterwards.
+[/list]
+
+[h2]Source and bugs[/h2]
+Full source with comments, and the plugin: github.com/DrummDrumm/SDX2-Route-Planner (PB Autopilot folder). Report bugs as an issue there.
+
+[i]Protogen Systems is an unofficial fan project, made for my own use on SDX2 and free for anyone to use.[/i]

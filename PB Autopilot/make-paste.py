@@ -10,7 +10,9 @@ SRC = os.path.join(here, "Protogen Systems - Route Autopilot.cs")
 OUT = os.path.join(here, "Protogen Systems - Route Autopilot (paste this).cs")
 HEAD = ("// Protogen Systems - Route Autopilot v1 - flies a flight list you put in this block's Custom Data.\n"
         "// This is the short form for pasting into the block (the game's editor takes 100,000 characters).\n"
-        "// The instructions are at the top of the full script, \"Protogen Systems - Route Autopilot.cs\".\n")
+        "// Instructions: the Steam Workshop page, or the full script with comments, \"Protogen Systems - Route Autopilot.cs\",\n"
+        "// at github.com/DrummDrumm/SDX2-Route-Planner (PB Autopilot folder). Quick start: put a flight list in this\n"
+        "// block's Custom Data under its Flight List tag and run the block with the argument  go\n")
 
 
 def make():

@@ -935,7 +935,7 @@ internal static class SidePreview
         if (w <= 0 || h <= 0) return;
         bool drawn = Plugin.Now - hudDrawnAt < 0.5;
         if (!temporary) return; // nothing of ours is on the HUD all the time
-        AddArea(list, "Route panel", lastRouteBox, drawn && routeUp, w, h);
+        AddArea(list, "Route panel", PlanArea(w, h), drawn && routeUp, w, h);
     }
 
     // where the route panel was last drawn (zero until first seen), and whether it was up in the last frame
@@ -1192,7 +1192,7 @@ internal static class SidePreview
         if (path == null)
         {
             // no destination yet: the Route Plan panel is there all the same, saying what to do
-            if (navOpen) { PlanPlace(list, sw, sh, px, out float ex, out float ew); panelBox = PlanPanel.EmptyPlan(ui, ex, list.Y, ew, sh, px, k); }
+            if (navOpen) { float epx = px * Plugin.Settings.PlanScale; PlanPlace(list, sw, sh, epx, out float ex, out float ey, out float ew); panelBox = PlanPanel.EmptyPlan(ui, ex, ey, ew, sh, epx, k); }
             return;
         }
         float y = navOpen ? list.Bottom + px * 0.8f : sh * 0.72f;
@@ -1224,21 +1224,89 @@ internal static class SidePreview
         }
 
         // the route panel, on the other side of the list from the map
-        PlanPlace(list, sw, sh, px, out float px0, out float pw);
-        var hit = PlanPanel.RoutePanel(ui, px0, list.Y, pw, sh, px, path, Limits, Snap.MaxSpeed, Snap.MaxAccel, Binds.Copy.Display, CueState, Tracker.LegLimits, Snap);
+        float ppx = px * Plugin.Settings.PlanScale;
+        PlanPlace(list, sw, sh, ppx, out float px0, out float py0, out float pw);
+        var hit = PlanPanel.RoutePanel(ui, px0, py0, pw, sh, ppx, path, Limits, Snap.MaxSpeed, Snap.MaxAccel, Binds.Copy.Display, CueState, Tracker.LegLimits, Snap);
         panelBox = hit.Panel;
         RouteHit(hit);
     }
 
-    /// <summary>Where the Route Plan panel goes: left of F&amp;B's list, or right of it (a setting).</summary>
-    private static void PlanPlace(Box list, float sw, float sh, float px, out float x, out float w)
+    /// <summary>
+    /// Where the Route Plan panel goes (px: its text size, with its size setting in): left or right of F&amp;B's list (a
+    /// setting), or where it was dragged in the settings' screen layout (PlanX / PlanY).
+    /// </summary>
+    private static void PlanPlace(Box list, float sw, float sh, float px, out float x, out float y, out float w)
     {
+        var s = Plugin.Settings;
         float margin = sh * 0.022f;
-        bool left = !Plugin.Settings.PreviewLeft;
+        if (s.PlanX >= 0 && s.PlanY >= 0)
+        {
+            w = Math.Max(px * 18, Math.Min(sw * 0.6f, px * 32));
+            x = Math.Max(0, Math.Min(sw - w, s.PlanX * sw));
+            y = Math.Max(0, Math.Min(sh * 0.9f, s.PlanY * sh));
+            return;
+        }
+        bool left = PlanLeft(list, sw);
         float room = left ? list.X - margin * 2 : sw - list.Right - margin * 2;
         w = Math.Max(px * 18, Math.Min(room, px * 32));
         x = left ? list.X - margin - w : list.Right + margin;
+        y = list.Y;
     }
+
+    /// <summary>
+    /// Whether the Route Plan goes left of the N list: as set, or (Opposite the map) on the side away from the System
+    /// Map's map window, as that plugin reports it in the shared HUD areas; left when it isn't loaded.
+    /// </summary>
+    private static bool PlanLeft(Box list, float sw)
+    {
+        int side = Plugin.Settings.PlanSide;
+        if (side == 1) return true;
+        if (side == 2) return false;
+        try
+        {
+            foreach (var a in global::SDX2_RoutePlanner.HudAreas.Others())
+                if (a.Item1 == "3D Star Map" && !a.Item6 && a.Item2.StartsWith("Map window", StringComparison.Ordinal) && a.Item3.Z > 0)
+                    return (a.Item3.X + a.Item3.Z / 2) * sw >= list.X + list.W / 2;
+        }
+        catch { }
+        return true;
+    }
+
+    /// <summary>The Route Plan's text size at size 1 on this display.</summary>
+    private static float PlanPx(float sh) => Math.Max(14f, sh / 52f);
+
+    /// <summary>
+    /// Where the Route Plan is, or would be (display pixels): its last drawn box while it is up, else its place with
+    /// a typical height (it grows with the route, and is kept on the screen).
+    /// </summary>
+    public static Box PlanArea(float sw, float sh)
+    {
+        if (routeUp && Plugin.Now - hudDrawnAt < 0.5) return lastRouteBox;
+        float px = PlanPx(sh) * Plugin.Settings.PlanScale;
+        PlanPlace(SideLayout.FnbList(sw, sh), sw, sh, px, out float x, out float y, out float w);
+        float h = Math.Min(px * 44, sh - px * 2);
+        y = Math.Max(px, Math.Min(y, sh - h - px));
+        return new Box(x, y, w, h);
+    }
+
+    /// <summary>
+    /// Puts the Route Plan at rect (fractions of the display: its top-left, and its width for the size), as dragged in a
+    /// screen layout (this plugin's settings, or Virtual Displays' HUD tab). Saved at once.
+    /// </summary>
+    public static void MovePlan(VRageMath.Vector4 rect)
+    {
+        var full = MyGuiManager.GetFullscreenRectangle();
+        float sw = full.Width, sh = full.Height;
+        if (sw <= 0 || sh <= 0) return;
+        var s = Plugin.Settings;
+        s.PlanScale = Math.Max(0.6f, Math.Min(1.5f, rect.Z * sw / (PlanPx(sh) * 32)));
+        s.PlanX = Math.Max(0f, Math.Min(0.95f, rect.X));
+        s.PlanY = Math.Max(0f, Math.Min(0.95f, rect.Y));
+        Plugin.SaveSettings();
+    }
+
+    /// <summary>The Route Plan back beside the N list (its size kept).</summary>
+    public static void PlanBesideList() { Plugin.Settings.PlanX = Plugin.Settings.PlanY = -1; Plugin.SaveSettings(); }
 
     /// <summary>The Route Plan's Cues row: off, on, or on but held back while the Route Autopilot flies.</summary>
     private static PlanPanel.CueRow CueState => !Plugin.Settings.FlightCues ? PlanPanel.CueRow.Off

@@ -19,7 +19,7 @@ internal static class HudAreas
 
     public static void Load()
     {
-        try { api = new HudAreasApi("Route Planner", Mine, "Route Planner settings (" + Binds.Settings.Display + ")", Temporary); api.Load(); }
+        try { api = new HudAreasApi("Route Planner", Mine, "Route Planner settings (" + Binds.Settings.Display + ")", Temporary, MoveMine); api.Load(); }
         catch (Exception e) { api = null; Plugin.Log("HUD areas: not shared with the other plugins: " + e.Message); }
         try { HudAreasVanilla.Load(); } catch (Exception e) { Plugin.Log("HUD areas: the game's own HUD isn't listed: " + e.Message); }
     }
@@ -46,6 +46,18 @@ internal static class HudAreas
         try { SidePreview.HudAreas(temporary, true); } catch { temporary.Clear(); }
         return temporary;
     }
+
+    /// <summary>Another plugin (Virtual Displays' HUD tab) moves one of ours: the Route Plan is the only one.</summary>
+    private static void MoveMine(string name, Vector4 rect)
+    {
+        try { if (name == "Route panel") SidePreview.MovePlan(rect); } catch (Exception e) { Plugin.LogThrottled("HUD areas: move failed: " + e.Message); }
+    }
+
+    /// <summary>Whether that plugin takes moves of its areas from here.</summary>
+    public static bool CanMove(string owner) { try { return HudAreasApi.CanMove(owner); } catch { return false; } }
+
+    /// <summary>Asks another plugin to put its area at rect (fractions of the display).</summary>
+    public static bool Move(string owner, string name, Vector4 rect) { try { return api != null && api.Move(owner, name, rect); } catch { return false; } }
 
     /// <summary>The other plugins' areas now: (owner, name, rect, drawn right now, where the player moves it or "", temporary).</summary>
     public static List<MyTuple<string, string, Vector4, bool, string, bool>> Others()

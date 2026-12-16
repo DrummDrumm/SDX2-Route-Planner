@@ -16,7 +16,8 @@ is the planning. Each works without the other; with both loaded, the route plann
   water use, Nexus sector borders crossed, and detours round planets, moons and (optionally) the asteroid fields.
 - **No map of its own:** the panel and the GPS list are the whole plugin. SDX2 System Map, when loaded, draws the
   planned route (see "With SDX2 System Map" below).
-- **Read-only:** it reads your own ship, your GPS list and Flip and Burn's list. It never writes to a programmable
+- **Read-only:** it reads your own ship, your GPS list and Flip and Burn's list (and, while the Route Autopilot
+  script flies a list on your ship, that block's Custom Data, to show the list on the map). It never writes to a programmable
   block, to any Custom Data, or to Flip and Burn's list or selection. The only things it does outside its own
   windows are opening and closing Flip and Burn's N list window and, when you ask, putting text on your clipboard.
 - **No stations built in:** a station is known and routed to only when its GPS point, named `region.place.STN`,
@@ -37,11 +38,11 @@ Built to sit inside SDX2's client-plugin rules and PluginHub's review points:
 - **Asteroids:** not looked for at all. Flip and Burn's own warning is untouched.
 - **Gravity:** only where your ship is.
 - **Saved to disk:** your settings, and the size and gravity well of each planet your game has loaded, so routes
-  go round them from then on. Nothing else, and nothing is logged.
+  go round them from then on. Nothing else; the game's own log gets only short status and error lines.
 - **Off in admin mode and spectator; view-only when AFK.**
 - **No network calls, no bundled binaries, no changes to game or mod files.**
 
-Not in this plugin: any writing to or running of a programmable block, a burn guide, LCD scripts, a drive-signature cap, routing round your
+Not in this plugin: any writing to or running of a programmable block, LCD scripts, a drive-signature cap, routing round your
 own and your faction's bases, a gravity check along the route, and any asteroid scan, warning or dodge.
 
 ## In game
@@ -64,6 +65,12 @@ own and your faction's bases, a gravity check along the route, and any asteroid 
 
 M alone stays the game's symmetry key. Every key can be changed on the settings window's Keys tab, and the Help tab
 there has the full instructions.
+
+The Route Plan sits beside the N list, on the side away from the System Map's map window (left if that plugin isn't
+loaded); **Route Plan side** on the Panel tab can fix it to the left or right instead. The Panel tab's screen layout shows
+the whole screen. Drag the Route Plan there to put it anywhere, use the wheel over it
+to size it, and right-click it to put it back beside the N list. The other plugins' HUD panels that allow it (the System
+Map's map window and pinned map, for example) drag and size there too.
 
 Also here: a route-figures app for the Virtual Displays plugin's cockpit screens, the shared HUD areas, themes for
 the panels, per-ship settings, and `RouteApi` for other plugins (type `SDX2_RoutePlanner.RouteApi`).
@@ -237,6 +244,16 @@ there), including the two example lists the planner's tests write to `previews/`
   GPS list to `previews/`. The stations they use are made-up points.
 - Local deploy: `.\Deploy-LocalDev.ps1` (or `-Edition Legacy`) builds and copies the plugin to Pulsar's
   `Local\SDX2_RoutePlanner` folder. Close the game first, then select Protogen Systems Map Companion Route Planner in Pulsar.
+
+## Installing, bugs and questions
+
+- **Plugin:** in Pulsar's plugin list (PluginHub), "Protogen Systems Map Companion Route Planner". Enable it and
+  restart the game. It runs beside SDX2 System Map, which draws the route.
+- **Route Autopilot script:** on the Steam Workshop as "Protogen Systems - Route Autopilot", or paste
+  `PB Autopilot/Protogen Systems - Route Autopilot (paste this).cs` into a programmable block yourself. On SDX2,
+  scripts need script access from the server's support first.
+- **Bugs and questions:** open an issue on this repository, with what you did, what you saw and the game's log
+  if you can (`%AppData%\SpaceEngineers\SpaceEngineers_*.log`, the lines starting with `SDX2_RoutePlanner:`).
 
 ## Disclaimer
 
