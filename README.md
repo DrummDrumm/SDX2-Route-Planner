@@ -203,7 +203,7 @@ look for asteroids; Flip and Burn's own warning is the one to watch.
 `PB Autopilot/Protogen Systems - Route Autopilot.cs` is a programmable-block script that flies a flight list in the
 form above. With its instructions it is longer than the 100,000 characters a block's editor takes, so paste
 `Protogen Systems - Route Autopilot (paste this).cs` into the block: the same code without the comments
-(`python make-paste.py` in that folder makes it again after a change). The plugin never writes to it or runs it. While the script flies a list on the ship you control, the plugin reads that block's Custom Data (the list and the script's Status section) and shows the list being flown on the System Map. You put the list
+(`python make-paste.py` in that folder makes it again after a change). The same short form is on the [Steam Workshop](https://steamcommunity.com/sharedfiles/filedetails/?id=3857092110): subscribe, then pick it in the block's Edit → Browse Scripts. The plugin never writes to it or runs it. While the script flies a list on the ship you control, the plugin reads that block's Custom Data (the list and the script's Status section) and shows the list being flown on the System Map. You put the list
 in the block's Custom Data yourself, typed or pasted, and run the block with the argument `go`. The script reads
 its own Custom Data by itself whenever it changes.
 
@@ -249,7 +249,7 @@ there), including the two example lists the planner's tests write to `previews/`
 
 - **Plugin:** in Pulsar's plugin list (PluginHub), "Protogen Systems Map Companion Route Planner". Enable it and
   restart the game. It runs beside SDX2 System Map, which draws the route.
-- **Route Autopilot script:** on the Steam Workshop as "Protogen Systems - Route Autopilot", or paste
+- **Route Autopilot script:** on the Steam Workshop as [Protogen Systems - Route Autopilot](https://steamcommunity.com/sharedfiles/filedetails/?id=3857092110), or paste
   `PB Autopilot/Protogen Systems - Route Autopilot (paste this).cs` into a programmable block yourself. On SDX2,
   scripts need script access from the server's support first.
 - **Bugs and questions:** open an issue on this repository, with what you did, what you saw and the game's log

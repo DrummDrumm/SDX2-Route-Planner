@@ -4,6 +4,7 @@
 //
 // SETUP
 //  1. Put the script in a programmable block on the ship (SDX2: script access needs a #sigma-support ticket).
+//     The Steam Workshop has it ready to load: steamcommunity.com/sharedfiles/filedetails/?id=3857092110
 //     This file with its instructions is over the editor's 100,000 characters: paste the short form,
 //     "Protogen Systems - Route Autopilot (paste this).cs" (the same code without the comments).
 //  2. The ship needs a cockpit or remote control, gyros (RCS Control Computer or braced gyros) and its fusion drives

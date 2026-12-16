@@ -1,5 +1,7 @@
 # Publishing the Route Autopilot on the Steam Workshop
 
+Published: Workshop item 3857092110, https://steamcommunity.com/sharedfiles/filedetails/?id=3857092110
+
 The game publishes the script from its local scripts folder. Everything it needs is set out there already:
 
 `%AppData%\SpaceEngineers\IngameScripts\local\Protogen Systems - Route Autopilot\`
