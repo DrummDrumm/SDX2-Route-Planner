@@ -5,7 +5,7 @@ namespace SDX2_RoutePlanner;
 
 /// <summary>
 /// The route plan's on-screen parts, drawn beside Flip and Burn's N list and in the full map (game-free, so the tests
-/// render them): the route panel (limits, waypoints, summary, the COPY buttons), the full map's route card, and the
+/// render them): the route panel (limits, route info, the COPY buttons), the full map's route card, and the
 /// route card. Each draw returns what was clicked. Nothing here flies the ship: the plan is copied as text.
 /// </summary>
 public static class PlanPanel
@@ -32,44 +32,166 @@ public static class PlanPanel
         return b;
     }
 
-    /// <summary>What the panel says about the route.</summary>
-    public static List<(string Text, MapColor Col)> ConfirmLines(RoutePath p, string copyKey)
+    /// <summary>One row of the route info: a short label, its value, and the value's colour.</summary>
+    public struct InfoRow
     {
-        var l = new List<(string, MapColor)>();
-        int user = p.UserAhead, det = p.DetoursAhead - user;
-        string via = (det > 0 ? "   " + det + (det == 1 ? " detour" : " detours") : "") + (user > 0 ? "   " + user + (user == 1 ? " waypoint" : " waypoints") : "");
-        l.Add((Fmt.Dist(p.Distance) + "   ETA " + (double.IsNaN(p.Eta) ? "unknown" : Fmt.Time(p.Eta)) + via, Text));
+        public string Label, Value; public MapColor Col;
+        public InfoRow(string label, string value, MapColor col) { Label = label; Value = value; Col = col; }
+    }
+
+    /// <summary>One of the big figures across the top of the route info: label, value, colour.</summary>
+    public struct Tile
+    {
+        public string Label, Value; public MapColor Col;
+        public Tile(string label, string value, MapColor col) { Label = label; Value = value; Col = col; }
+    }
+
+    /// <summary>The route's water in litres at its caps (NaN: the drives' use isn't known).</summary>
+    private static double WaterUsed(RoutePath p, MapSnapshot s)
+    {
+        if (p == null || s == null || !s.HasShip || !(s.WaterRate > 0)) return double.NaN;
+        double used = double.IsNaN(s.WaterUse) ? RouteFuel.Litres(p, s.MaxAccel, s.WaterRate) : s.WaterUse;
+        return used > 0 ? used : double.NaN;
+    }
+
+    /// <summary>
+    /// The big figures across the top of the route info: distance, ETA, top speed and the water left on arrival (the
+    /// warning colour when the route leaves the tanks under <see cref="RouteFuel.WarnBelow"/> or runs them dry).
+    /// </summary>
+    public static List<Tile> Tiles(RoutePath p, MapSnapshot s)
+    {
+        var T = MapTheme.Current;
+        var l = new List<Tile>();
+        if (p == null || p.Legs.Count == 0) return l;
+        bool over = false; double peak = 0;
+        foreach (var g in p.Legs) { over |= g.TooFastToStop; peak = Math.Max(peak, g.PeakSpeed); }
+        l.Add(new Tile("DISTANCE", Fmt.Dist(p.Distance), T.Text));
+        l.Add(new Tile("ETA", double.IsNaN(p.Eta) ? "--" : Fmt.Time(p.Eta), over ? T.Warn : T.Brake));
+        l.Add(new Tile("TOP SPEED", Fmt.Speed(peak), T.Coast));
+        double used = WaterUsed(p, s);
+        if (double.IsNaN(used)) l.Add(new Tile("WATER", "--", T.Dim));
+        else if (!(s.WaterCap > 0)) l.Add(new Tile("WATER", "no tanks", T.Warn));
+        else
+        {
+            double left = RouteFuel.LeftAfter(s.Water, s.WaterCap, used);
+            l.Add(new Tile("WATER LEFT", left <= 0 ? "dry" : Fmt.Num(left * 100, "0") + " %", RouteFuel.Low(s.Water, s.WaterCap, used) ? T.Warn : T.Coast));
+        }
+        return l;
+    }
+
+    /// <summary>
+    /// The route info rows, by subject: where it goes and stops, how it flies, its timings, water and the flip, then the
+    /// ship's motion now, the sector borders crossed and worlds passed close. Warnings in the warning colour.
+    /// </summary>
+    public static List<InfoRow> InfoRows(RoutePath p, MapSnapshot s)
+    {
+        var T = MapTheme.Current;
+        var l = new List<InfoRow>();
+        if (p == null || p.Legs.Count == 0) return l;
+        var r = p.First; var fin = p.Final;
+        int ahead = p.DetoursAhead, user = p.UserAhead, det = ahead - user;
+
+        // where it goes and where it stops
+        l.Add(new InfoRow("To", fin.TargetSector.Dx + " " + fin.TargetSector.Name + (fin.StationAtTarget != null ? "  (" + Names.Short(fin.StationAtTarget.Name) + ")" : ""), T.Text));
         var stopAt = RouteExport.StopPoint(p, out var why, out double aside);
         double above = V3.Distance(stopAt, p.Target);
         var station = SystemData.StationNear(p.Target, RouteExport.StationRange);
         var under = why == "station" ? RouteExport.WorldUnder(p.Target, p.Clearance) : null;
-        string stop = why == "station" ? "Stops " + Fmt.Dist(above) + (under != null ? (station?.Above > 0 ? " straight above " : " above ") : " short of ") + (station?.Name ?? "the station")
+        string stop = why == "station" ? Fmt.Dist(above) + (under != null ? (station?.Above > 0 ? " straight above " : " above ") : " short of ") + (station?.Name ?? "the station")
                 + (under != null ? (station?.Above > 0 ? " (a ground facility on " + under.Name + ")" : ", on the side away from " + under.Name) : "")
-            : why == "sol" ? "Stops at Sol's " + Fmt.Dist(SystemData.SolNoFly) + " no-fly sphere"
-            : why == "world" ? (RouteExport.WorldUnder(stopAt, 1e12) is { } sw ? "Stops " + Fmt.Dist(V3.Distance(stopAt, sw.Pos) - sw.Radius) + " above " + sw.Name + "'s surface" : "Stops above the surface")
-            : why == "surface" ? "Stops " + Fmt.Dist(above) + " straight above it (as low as your thrust holds)"
-            : why == "well" ? "Stops " + Fmt.Dist(RouteExport.WellMargin) + " outside its gravity well"
-            : why == "offset" ? "Stops " + Fmt.Dist(above) + " short of the point"
-            : "Stops on the point";
-        l.Add((stop, Text));
-        if (aside > 1) l.Add(("Another ship stops there: yours stops " + Fmt.Dist(aside) + " to the side", Text));
-        int bent = 0; double corner = double.PositiveInfinity;
-        foreach (var leg in p.Legs) if (leg.Curved) { bent++; corner = Math.Min(corner, leg.CornerSpeed); }
-        if (p.Curved && p.DetoursAhead > 0)
-            l.Add(("Parabolic: curves through each point without stopping, one flip" + (double.IsInfinity(corner) ? "" : ", bends at up to " + Fmt.Speed(corner)), Text));
-        else if (p.Legs.Count > 1)
-            l.Add(("Flip and burn: slows at each point to turn" + (bent > 0 ? ", " + bent + (bent == 1 ? " leg bent" : " legs bent") : ""), Text));
-        else if (bent > 0)
-            l.Add(("Bent: curves up / down without stopping" + (double.IsInfinity(corner) ? "" : ", bend at up to " + Fmt.Speed(corner)), Text));
-        int borders = 0;
-        foreach (var leg in p.Legs) borders += leg.Crossings.Count;
-        if (borders > 0) l.Add(("Crosses " + borders + (borders == 1 ? " sector border" : " sector borders") + " (Nexus transfers)", Warn));
-        if (p.MaxAccel <= 0) l.Add(("Max acceleration unknown: the ship's own thrust is used", Warn));
-        l.Add(("Asteroids are not looked for: watch Flip and Burn's own warning", Dim));
-        l.Add(("Read-only: copy the plan as a GPS list" + (string.IsNullOrEmpty(copyKey) ? "" : " (" + copyKey + ")"), Dim));
+            : why == "sol" ? "at Sol's " + Fmt.Dist(SystemData.SolNoFly) + " no-fly sphere"
+            : why == "world" ? (RouteExport.WorldUnder(stopAt, 1e12) is { } sw ? Fmt.Dist(V3.Distance(stopAt, sw.Pos) - sw.Radius) + " above " + sw.Name + "'s surface" : "above the surface")
+            : why == "surface" ? Fmt.Dist(above) + " straight above it (as low as your thrust holds)"
+            : why == "well" ? Fmt.Dist(RouteExport.WellMargin) + " outside its gravity well"
+            : why == "offset" ? Fmt.Dist(above) + " short of the point"
+            : "on the point";
+        l.Add(new InfoRow("Stops", stop, T.Text));
+        if (aside > 1) l.Add(new InfoRow("Moved", "another ship stops there: yours stops " + Fmt.Dist(aside) + " to the side", T.Text));
+        if (det > 0 || user > 0)
+            l.Add(new InfoRow("Via", (user > 0 ? user + (user == 1 ? " waypoint" : " waypoints") : "") + (user > 0 && det > 0 ? ", " : "") + (det > 0 ? det + (det == 1 ? " detour" : " detours") : ""), T.Detour));
+        if (ahead > 0)
+        {
+            l.Add(new InfoRow("Next point", p.Waypoints[p.Next].Name, T.Detour));
+            var names = new List<string>();
+            bool wells = false, other = false, low = false, bare = false;
+            for (int i = p.Next; i < p.Waypoints.Count; i++)
+            {
+                var w = p.Waypoints[i].Around; if (w == null) continue;
+                if (DetourPlanner.InWell(w)) { wells = true; low |= DetourPlanner.Clear(w, p.Clearance) + w.Radius < w.Well; }
+                else if (DetourPlanner.NoWell(w)) bare = true;
+                else if (!w.IsObstacle && !w.IsField) other = true;
+                var n = w == SystemData.SolZone ? "Sol " + Fmt.Dist(SystemData.SolNoFly) + " no-fly" : w.Name;
+                if (!names.Contains(n)) names.Add(n);
+            }
+            var hows = new List<string>();
+            if (wells) hows.Add(low ? "as low as thrust holds" : Fmt.Dist(DetourPlanner.WellGap) + " outside gravity");
+            if (bare) hows.Add(Fmt.Dist(DetourPlanner.SurfaceGap) + " above terrain");
+            if (other) hows.Add(Fmt.Dist(p.Clearance) + " clear (gravity not known)");
+            if (names.Count > 0) l.Add(new InfoRow("Avoids", string.Join(", ", names) + (hows.Count > 0 ? "  (" + string.Join(", ", hows) + ")" : ""), T.Detour));
+        }
+
+        // how it flies
+        int bent = 0, turns = 0; double corner = double.PositiveInfinity, longest = 0;
+        foreach (var leg in p.Legs)
+        {
+            if (!leg.Curved) continue;
+            bent++; corner = Math.Min(corner, leg.CornerSpeed);
+            foreach (var t in leg.Turns) if (t.Lead > 1) { turns++; longest = Math.Max(longest, t.BurnTime); }
+        }
+        string fly = p.Curved && p.DetoursAhead > 0
+                ? "Parabolic: " + (turns == 1 ? "1 turn burn" : turns + " turn burns") + ", one flip" + (double.IsInfinity(corner) ? "" : ", turns up to " + Fmt.Speed(corner)) + (longest > 0 ? ", longest " + Fmt.Time(longest) : "")
+            : p.Legs.Count > 1 ? "Flip and burn: stops to turn at each point" + (bent > 0 ? ", " + bent + (bent == 1 ? " leg bent" : " legs bent") : "")
+            : bent > 0 ? "Bent: one turn burn at the bend" + (double.IsInfinity(corner) ? "" : ", up to " + Fmt.Speed(corner))
+            : "Straight: burn, coast, flip, brake";
+        l.Add(new InfoRow("Flight", fly, T.Text));
+        if (s != null && s.InGravity) l.Add(new InfoRow("GRAVITY", "in " + (s.GravityName ?? "a planet") + "'s well, " + Fmt.Num(s.GravityG, "0.00") + " g", T.Warn));
+        if (p.MaxAccel <= 0) l.Add(new InfoRow("Accel", "unknown: the ship's own thrust is used", T.Warn));
+
+        // timings, water and the flip
+        string leg1 = p.Legs.Count > 1 ? " (leg 1)" : "";
+        if (r.HasBurnPlan)
+        {
+            if (fin.TooFastToStop) l.Add(new InfoRow("OVERSHOOT", "too fast to stop at " + Names.Short(fin.TargetName ?? "the end"), T.Warn));
+            l.Add(new InfoRow("Burn" + leg1, Fmt.Time(r.BurnTime) + (r.CoastTime > 1 ? "   coast " + Fmt.Time(r.CoastTime) : "") + "   brake " + Fmt.Time(r.BrakeTime), T.Burn));
+            l.Add(new InfoRow("Flip" + leg1, "in " + Fmt.Dist(r.FlipAt) + "  (T+" + Fmt.Time(r.BurnTime + r.CoastTime) + ")", T.Brake));
+            l.Add(new InfoRow("Accel", Fmt.Num(r.MaxAccel, "0.0") + " m/s²  (" + Fmt.Num(r.MaxAccel / 9.81, "0.00") + " g)", T.Dim));
+        }
+        else l.Add(new InfoRow("ETA", double.IsNaN(r.Eta) ? "-- (not closing)" : Fmt.Time(r.Eta) + " at current speed", T.Dim));
+        double used = WaterUsed(p, s);
+        if (!double.IsNaN(used))
+        {
+            if (!(s.WaterCap > 0)) l.Add(new InfoRow("Water", "no tanks", T.Warn));
+            else
+            {
+                double left = RouteFuel.LeftAfter(s.Water, s.WaterCap, used);
+                double share = double.IsNaN(s.WaterThrust) ? 1 : s.WaterThrust;
+                l.Add(new InfoRow("Water", RouteFuel.Volume(used) + ":  " + Fmt.Num(s.Water / s.WaterCap * 100, "0") + " % now → "
+                    + (left <= 0 ? "dry before " : Fmt.Num(left * 100, "0") + " % at ") + Names.Short(fin.TargetName ?? "destination")
+                    + "  (max " + Fmt.Num(share * 100, "0") + " % thrust)", RouteFuel.Low(s.Water, s.WaterCap, used) ? T.Warn : T.Coast));
+            }
+        }
+        l.Add(new InfoRow("Closing", Fmt.Speed(r.ClosingSpeed) + "   drift " + Fmt.Speed(r.LateralSpeed), r.LateralSpeed > Math.Max(50, Math.Abs(r.ClosingSpeed) * 0.1) ? T.Border : T.Dim));
+
+        // sector borders and worlds passed close
+        var borders = new List<string>(); var hazards = new List<InfoRow>();
+        double along = 0;
+        foreach (var g in p.Legs)
+        {
+            foreach (var x in g.Crossings) borders.Add((x.From?.Dx ?? "open space") + " → " + (x.To?.Dx ?? "open space") + (x.To != null ? " " + x.To.Name : "") + " @ " + Fmt.Dist(along + x.At));
+            foreach (var h in g.Hazards)
+                hazards.Add(new InfoRow(h.Blocked ? "BLOCKED" : "Passes", h.World.Name + (h.Blocked ? "" : " @ " + Fmt.Dist(h.Clearance)) + "  (" + Fmt.Dist(along + h.At) + " along)", T.Warn));
+            along += g.Distance;
+        }
+        if (borders.Count == 0) l.Add(new InfoRow("Borders", "none: stays in " + r.StartSector.Dx + " (no Nexus transfer)", T.Dim));
+        else
+        {
+            const int shown = 3;
+            for (int i = 0; i < Math.Min(shown, borders.Count); i++) l.Add(new InfoRow(i == 0 ? "Borders" : "", borders[i], T.Border));
+            if (borders.Count > shown) l.Add(new InfoRow("", "+ " + (borders.Count - shown) + " more (Nexus transfers: stay in the seat)", T.Border));
+        }
+        l.AddRange(hazards);
         return l;
     }
-
     /// <summary>What was clicked on the full map's route card this frame.</summary>
     public struct CardHit { public bool Plan, Copy, Clear; }
 
@@ -106,31 +228,31 @@ public static class PlanPanel
     /// <summary>The COPY buttons' colour: the theme's coast colour (Chart: light blue).</summary>
     public static MapColor CopyCol => MapTheme.Current.Style == ThemeStyle.Chart ? MapColor.Rgb(0x4FC3F7) : MapTheme.Current.Coast;
 
+    /// <summary>The Cues row: off, on, or on but hidden while the Route Autopilot flies the ship.</summary>
+    public enum CueRow { Off, On, AutopilotFlying }
+
     /// <summary>What the mouse did in the route panel this frame.</summary>
     public struct RouteHit
     {
-        /// <summary>COPY GPS LIST: the plan as a GPS list to the clipboard. VIEW TEXT: show it. CLOSE: put the panel away.</summary>
-        public bool CopyGps, View, Cancel, ToggleAdd, Changed;
-        public int Remove;
+        /// <summary>COPY GPS LIST: the plan as a GPS list to the clipboard. EDIT TEXT: show it. CLOSE: put the panel away.</summary>
+        public bool CopyGps, View, Cancel, Changed;
+        /// <summary>CANCEL ROUTE: drop the planned route (destination, waypoints, bends and leg limits).</summary>
+        public bool ClearRoute;
+        /// <summary>MANUAL or OFF on the Cues row: the flight cues switched on or off.</summary>
+        public bool ToggleCues;
         public Box Panel;
     }
 
-    /// <summary>
-    /// The route panel: top speed, thrust caps for the burn and the brake, your own waypoints
-    /// (added by picking them in F&amp;B's list or on the map), the route summary, and COPY GPS LIST / VIEW TEXT /
-    /// CLOSE. Edits <paramref name="lim"/> in place. x, y = top-left (moved up to stay on screen),
-    /// w = width.
-    /// </summary>
     /// <summary>The Route Plan panel with no destination yet: its frame and what to do. Returns its box.</summary>
-    public static Box EmptyPlan(PanelUi ui, float x, float y, float w, float screenH, float px, string mapKey)
+    public static Box EmptyPlan(PanelUi ui, float x, float y, float w, float screenH, float px, string mapKey, string howToPick = null)
     {
         var c = ui.C;
         float sp = px * 0.9f, pad = px * 1.1f, lh = px * 1.5f;
         var lines = new List<(string, MapColor)>
         {
             ("No destination yet", Text),
-            ("Pick one in the list, or send a GPS point from the GPS tab.", Dim),
-            ("Top speed, burn, brake and waypoints are set here,", Dim),
+            (howToPick ?? "Pick one in the list, or send a GPS point from the GPS tab.", Dim),
+            ("Top speed, burn and brake are set here (waypoints on the map),", Dim),
             ("and the plan is copied as text, once there is a route.", Dim),
         };
         if (!string.IsNullOrEmpty(mapKey)) lines.Add((mapKey + ": open or close this", Dim));
@@ -148,11 +270,20 @@ public static class PlanPanel
         return panel;
     }
 
+    /// <summary>The leg the speed, burn and brake rows set (-1: the whole route), by its place among the legs ahead.</summary>
+    public static int LegSel = -1;
+
+    /// <summary>
+    /// The route panel: top speed, thrust caps for the burn and the brake (for the whole route or one leg), the route
+    /// info (big figures, the timeline, then label / value rows), and COPY GPS LIST / EDIT TEXT / CANCEL ROUTE / CLOSE. Waypoints are
+    /// added, moved and removed on the map. Edits <paramref name="lim"/> in place. x, y = top-left (moved up to stay on
+    /// screen), w = width.
+    /// </summary>
     public static RouteHit RoutePanel(PanelUi ui, float x, float y, float w, float screenH, float px, RoutePath p, RouteLimits lim,
-        double fnbCap, double fullAccel, IList<string> waypoints, bool adding, string copyKey, double now = 0, string addHint = null)
+        double fnbCap, double fullAccel, string copyKey, CueRow cues = CueRow.On, IDictionary<string, LegLimit> legLimits = null, MapSnapshot snap = null)
     {
         var c = ui.C;
-        var hit = new RouteHit { Remove = -1 };
+        var hit = new RouteHit();
         // a line of text kept inside the panel: drawn smaller if it is too long, and cut short if that is not enough
         void Fit(string t, float fx, float fy, float size, MapColor col, float room = -1)
         {
@@ -171,10 +302,18 @@ public static class PlanPanel
             c.Text(t, fx, fy, size, col);
         }
         if (fnbCap <= 0) fnbCap = RoutePlan.DefaultMaxSpeed;
-        var lines = ConfirmLines(p, copyKey);
         const int infoN = 2;
         float sp = px * 0.9f, pad = px * 1.1f, row = px * 2.0f, lh = px * 1.3f;
-        float h = px * 2.4f + row * 4 + lh * (infoN + 0.2f) + px * 0.8f + px * 1.6f + Math.Max(1, waypoints.Count) * lh * 1.15f + row + px * 0.8f + lines.Count * lh + px * 5.8f;
+        // the route info: the big figures, the burn / coast / brake timeline, then one row per subject (rows from the
+        // end are left out when the screen is too short for them all)
+        var tiles = Tiles(p, snap);
+        var rows = InfoRows(p, snap);
+        bool timeline = p.First.HasBurnPlan;
+        float tileH = px * 2.9f, rh = lh * 1.02f;
+        float h = px * 2.4f + row * (legLimits != null ? 6 : 5) + lh * (infoN + 0.2f) + px * 0.8f
+            + px * 0.6f + tileH + (timeline ? PanelStyle.TimeBarH(sp * 0.95f) : 0) + px * 0.3f + px * 5.8f;
+        while (rows.Count > 3 && h + rows.Count * rh > screenH - px * 2) rows.RemoveAt(rows.Count - 1);
+        h += rows.Count * rh;
         y = Math.Max(px, Math.Min(y, screenH - h - px));
         var panel = hit.Panel = new Box(x, y, w, h);
         // the theme's frame and header (PanelStyle.HeaderH is the 2.4 px the rows start below)
@@ -182,12 +321,42 @@ public static class PlanPanel
         float labelW = c.TextWidth("Top speed", sp) + px * 1.4f, valueW = c.TextWidth("50.00 km/s max", sp) + px * 0.6f;
         float sx = x + pad + labelW, sw = w - pad * 2 - labelW - valueW, ty = y + px * 2.4f;
 
+        // which the speed, burn and brake rows set: the whole route, or one leg (the stretch ending at a point)
+        var legs = new List<string>();
+        for (int i = p.Next; i < p.Waypoints.Count; i++) legs.Add(p.Waypoints[i].Name);
+        legs.Add(p.TargetName);
+        if (LegSel >= legs.Count || legLimits == null) LegSel = -1;
+        string legName = LegSel >= 0 ? legs[LegSel] : null;
+        LegLimit own = null;
+        if (legName != null && legLimits != null && !legLimits.TryGetValue(legName, out own)) own = null;
+        if (legLimits != null)
+        {
+            c.Text("Set for", x + pad, ty + (row - sp) / 2, sp, Dim);
+            float ab = row * 0.9f, rw = legName != null && own != null && !own.Empty ? c.TextWidth("ROUTE'S", sp * 0.8f) + px * 1.2f : 0;
+            if (ui.Button(new Box(sx, ty + row * 0.1f, ab, row * 0.8f), "<", sp, Go)) { LegSel = LegSel < 0 ? legs.Count - 1 : LegSel - 1; }
+            float lx = sx + ab + px * 0.4f, lr = x + w - pad - ab - px * 0.4f - (rw > 0 ? rw + px * 0.4f : 0);
+            string what = legName == null ? "Whole route" : "Leg " + (LegSel + 1) + "/" + legs.Count + " to " + Names.Short(legName) + (own != null && !own.Empty ? " (own)" : "");
+            Fit(what, lx, ty + (row - sp) / 2, sp, legName == null ? Text : MapTheme.Current.Waypoint, lr - lx);
+            if (ui.Button(new Box(x + w - pad - ab, ty + row * 0.1f, ab, row * 0.8f), ">", sp, Go)) { LegSel = LegSel + 1 >= legs.Count ? -1 : LegSel + 1; }
+            // back to the route's limits for this leg
+            if (rw > 0 && ui.Button(new Box(x + w - pad - ab - px * 0.4f - rw, ty + row * 0.1f, rw, row * 0.8f), "ROUTE'S", sp * 0.8f, Dim))
+            { legLimits.Remove(legName); own = null; hit.Changed = true; }
+            ty += row;
+        }
+        LegLimit Own() { if (own == null) { own = new LegLimit(); legLimits[legName] = own; } return own; }
+
         // top speed
-        double cap = lim.MaxSpeed > 0 ? Math.Min(lim.MaxSpeed, fnbCap) : fnbCap;
+        double routeTop = lim.MaxSpeed > 0 ? Math.Min(lim.MaxSpeed, fnbCap) : fnbCap;
+        double cap = own != null && own.MaxSpeed > 0 ? Math.Min(own.MaxSpeed, fnbCap) : routeTop;
         c.Text("Top speed", x + pad, ty + (row - sp) / 2, sp, Dim);
-        double v = ui.Slider("speed", new Box(sx, ty + row * 0.2f, sw, row * 0.6f), cap, Math.Min(1000, fnbCap), fnbCap, 500, Go);
-        if (Math.Abs(v - cap) > 1) { lim.MaxSpeed = v >= fnbCap - 1 ? 0 : v; hit.Changed = true; }
-        c.Text(Fmt.Speed(lim.MaxSpeed > 0 ? lim.MaxSpeed : fnbCap) + (lim.MaxSpeed > 0 ? "" : " max"), x + w - pad, ty + (row - sp) / 2, sp, Text, TextAnchor.Right);
+        double v = ui.Slider(legName == null ? "speed" : "speed:" + legName, new Box(sx, ty + row * 0.2f, sw, row * 0.6f), cap, Math.Min(1000, fnbCap), fnbCap, 500, Go);
+        if (Math.Abs(v - cap) > 1)
+        {
+            if (legName == null) lim.MaxSpeed = v >= fnbCap - 1 ? 0 : v;
+            else Own().MaxSpeed = v;
+            hit.Changed = true; cap = v;
+        }
+        c.Text(Fmt.Speed(cap) + (legName == null && lim.MaxSpeed <= 0 ? " max" : legName != null && !(own?.MaxSpeed > 0) ? " route" : ""), x + w - pad, ty + (row - sp) / 2, sp, Text, TextAnchor.Right);
         ty += row;
 
         // how the legs meet at each direction change: stop there (flip and burn), or curve through it (parabolic)
@@ -197,6 +366,14 @@ public static class PlanPanel
         if (ui.Button(new Box(sx + bw + px * 0.6f, ty + row * 0.1f, bw, row * 0.8f), "PARABOLIC", sp, Go, lim.Parabolic) && !lim.Parabolic) { lim.Parabolic = true; hit.Changed = true; }
         ty += row;
 
+        // the manual flight cues: MANUAL shows them while you fly (the HUD line and the nose / burn markers), OFF hides them
+        c.Text("Cues", x + pad, ty + (row - sp) / 2, sp, Dim);
+        bool on = cues != CueRow.Off;
+        string man = cues == CueRow.AutopilotFlying ? "MANUAL (AP FLYING)" : "MANUAL";
+        if (ui.Button(new Box(sx, ty + row * 0.1f, bw, row * 0.8f), man, Math.Min(sp, bw * 0.9f / Math.Max(1f, c.TextWidth(man, 1))), Go, on) && !on) hit.ToggleCues = true;
+        if (ui.Button(new Box(sx + bw + px * 0.6f, ty + row * 0.1f, bw, row * 0.8f), "OFF", sp, Dim, !on) && on) hit.ToggleCues = true;
+        ty += row;
+
         // the caps: one for burning toward a point, one for braking
         for (int k = 0; k < 2; k++)
         {
@@ -204,54 +381,64 @@ public static class PlanPanel
             string label = brake ? "Brake" : "Burn", id = brake ? "brake" : "burn";
             float my = ty + (row - sp) / 2;
             c.Text(label, x + pad, my, sp, Dim);
-            double pct = brake ? lim.BrakePct : lim.ThrustPct;
-            double t = ui.Slider(id + "%", new Box(sx, ty + row * 0.2f, sw, row * 0.6f), pct, RouteLimits.MinThrustPct, 100, 1, brake ? Stop : Warn);
-            if (Math.Abs(t - pct) > 0.01) { if (brake) lim.BrakePct = t; else lim.ThrustPct = t; hit.Changed = true; pct = t; }
-            c.Text(Fmt.Num(pct, "0") + " % thrust", x + w - pad, my, sp, Text, TextAnchor.Right);
+            double mine = own == null ? 0 : brake ? own.BrakePct : own.ThrustPct;
+            double pct = mine > 0 ? mine : brake ? lim.BrakePct : lim.ThrustPct;
+            double t = ui.Slider(legName == null ? id + "%" : id + "%:" + legName, new Box(sx, ty + row * 0.2f, sw, row * 0.6f), pct, RouteLimits.MinThrustPct, 100, 1, brake ? Stop : Warn);
+            if (Math.Abs(t - pct) > 0.01)
+            {
+                if (legName == null) { if (brake) lim.BrakePct = t; else lim.ThrustPct = t; }
+                else if (brake) Own().BrakePct = t; else Own().ThrustPct = t;
+                hit.Changed = true; pct = t; mine = t;
+            }
+            c.Text(Fmt.Num(pct, "0") + " % thrust" + (legName != null && mine <= 0 ? " route" : ""), x + w - pad, my, sp, Text, TextAnchor.Right);
             ty += row;
         }
 
         // what each cap gives: thrust share and acceleration
         for (int k = 0; k < 2; k++)
         {
-            double f = k == 0 ? lim.ThrustFraction() : lim.BrakeFraction();
+            double mine = own == null ? 0 : k == 0 ? own.ThrustPct : own.BrakePct;
+            double f = mine > 0 ? Math.Max(RouteLimits.MinThrustPct, Math.Min(100, mine)) / 100 : k == 0 ? lim.ThrustFraction() : lim.BrakeFraction();
             string t = (k == 0 ? "Burn " : "Brake ") + Fmt.Num(f * 100, "0") + " %  " + (fullAccel > 0 ? Fmt.Num(fullAccel * f / 9.81, "0.00") + " g" : "accel ?");
             Fit(t, x + pad, ty, sp * 0.9f, k == 0 ? Text : Text.WithAlpha(0.85f));
             ty += lh;
         }
         ty += lh * 0.2f + px * 0.8f;
 
-        // your own waypoints
+        // the route info: the big figures in a row of tiles
         c.Rect(x + pad, ty - px * 0.4f, w - pad * 2, 1, Dim.WithAlpha(0.4f));
-        c.Text("WAYPOINTS", x + pad, ty, sp, Text);
-        c.Text("flown in order, then the destination", x + pad + c.TextWidth("WAYPOINTS", sp) + px, ty + sp * 0.1f, sp * 0.85f, Dim);
-        ty += px * 1.6f;
-        if (waypoints.Count == 0) { c.Text("None yet (detours round worlds are automatic)", x + pad, ty, sp * 0.9f, Dim); ty += lh * 1.15f; }
-        for (int i = 0; i < waypoints.Count; i++)
+        ty += px * 0.2f;
+        if (tiles.Count > 0)
         {
-            var xb = new Box(x + w - pad - lh, ty - lh * 0.1f, lh, lh);
-            Fit((i + 1) + ".  " + waypoints[i], x + pad, ty, sp, MapTheme.Current.Waypoint, xb.X - px * 0.5f - x - pad);
-            if (ui.Button(xb, "x", sp * 0.9f, Stop)) hit.Remove = i;
-            ty += lh * 1.15f;
+            float tg = px * 0.5f, tw = (w - pad * 2 - tg * (tiles.Count - 1)) / tiles.Count;
+            for (int i = 0; i < tiles.Count; i++)
+            {
+                float tx = x + pad + i * (tw + tg);
+                c.Rect(tx, ty, tw, tileH - px * 0.4f, Dim.WithAlpha(0.08f));
+                c.Rect(tx, ty, Math.Max(2f, px / 8f), tileH - px * 0.4f, tiles[i].Col.WithAlpha(0.8f));
+                Fit(tiles[i].Label, tx + px * 0.5f, ty + px * 0.25f, sp * 0.7f, Dim, tw - px * 0.8f);
+                Fit(tiles[i].Value, tx + px * 0.5f, ty + px * 1.05f, px * 1.1f, tiles[i].Col, tw - px * 0.8f);
+            }
         }
-        if (adding)
+        ty += tileH;
+        if (timeline)
         {
-            bool blink = now % 1.0 < 0.6;
-            c.Text(addHint ?? "Pick a point in the N list", x + pad, ty + (row - sp) / 2, sp, blink ? Warn : Warn.WithAlpha(0.6f));
-            float dw = c.TextWidth("DONE", sp) + px * 2.4f;
-            if (ui.Button(new Box(x + w - pad - dw, ty + row * 0.1f, dw, row * 0.8f), "DONE", sp, Warn, true)) hit.ToggleAdd = true;
+            var f = p.First;
+            PanelStyle.TimeBar(c, new Box(x + pad, ty, w - pad * 2, 0), px / 12f, sp * 0.95f, f.BurnTime, f.CoastTime, f.BrakeTime, p.Legs.Count > 1 ? "LEG 1 " : "ETA ");
+            ty += PanelStyle.TimeBarH(sp * 0.95f);
         }
-        else
+        ty += px * 0.3f;
+        // then label / value rows: the labels in one column, the values beside them
+        float rlw = 0, rsp = sp * 0.92f;
+        foreach (var r in rows) rlw = Math.Max(rlw, c.TextWidth(r.Label, rsp * 0.9f));
+        rlw = Math.Min(rlw, (w - pad * 2) * 0.32f) + px * 0.8f;
+        foreach (var r in rows)
         {
-            float aw = c.TextWidth("+ ADD WAYPOINT", sp) + px * 2.4f;
-            if (ui.Button(new Box(x + pad, ty + row * 0.1f, aw, row * 0.8f), "+ ADD WAYPOINT", sp, MapTheme.Current.Waypoint, false, waypoints.Count < 8)) hit.ToggleAdd = true;
+            if (r.Label.Length > 0) Fit(r.Label, x + pad, ty + rsp * 0.05f, rsp * 0.9f, r.Col.Equals(MapTheme.Current.Warn) ? r.Col : Dim, rlw - px * 0.4f);
+            Fit(r.Value, x + pad + rlw, ty, rsp, r.Col);
+            ty += rh;
         }
-        ty += row + px * 0.8f;
-
-        // the route
-        c.Rect(x + pad, ty - px * 0.4f, w - pad * 2, 1, Dim.WithAlpha(0.4f));
-        foreach (var (t, col) in lines) { Fit(t, x + pad, ty, sp, col); ty += lh; }
-        // COPY GPS LIST and VIEW TEXT, then CLOSE: each row fills the panel, the text smaller
+        // COPY GPS LIST and EDIT TEXT, then CLOSE: each row fills the panel, the text smaller
         // when the panel is narrow
         float by = panel.Bottom - px * 5.0f, gap = px * 0.6f, room = w - pad * 2 - gap;
         void Pair(string ta, string tb, MapColor ca, MapColor cb, out bool a, out bool b)
@@ -261,9 +448,9 @@ public static class PlanPanel
             a = ui.Button(new Box(x + pad, by, na * k, px * 1.9f), ta, bpx, ca);
             b = ui.Button(new Box(x + pad + na * k + gap, by, nb * k, px * 1.9f), tb, bpx, cb);
         }
-        Pair("COPY GPS LIST", "VIEW TEXT", Go, CopyCol, out hit.CopyGps, out hit.View);
+        Pair("COPY GPS LIST", "EDIT TEXT", Go, CopyCol, out hit.CopyGps, out hit.View);
         by += px * 2.4f;
-        hit.Cancel = ui.Button(new Box(x + pad, by, w - pad * 2, px * 1.9f), "CLOSE", px, Dim);
+        Pair("CANCEL ROUTE", "CLOSE", Stop, Dim, out hit.ClearRoute, out hit.Cancel);
         return hit;
     }
 }

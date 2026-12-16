@@ -217,7 +217,19 @@ public static class RouteExport
         var m = marks = new List<int>();
         int cur = p.Next;
         void Wp(StringBuilder b, V3 at, double arrive, string kind, string name) { RouteExport.Wp(b, at, arrive, kind, name); m.Add(cur); }
-        void Curve(StringBuilder b, RoutePlan leg, V3 end, string name) { int n = Count(b); RouteExport.Curve(b, leg, end, name); for (int c = Count(b) - n; c > 0; c--) m.Add(cur); }
+        // a curved leg's turns: one point each, at its corner, reached within its cut (so the autopilot plans the turn
+        // at the same speed); a turn at one of the route's own points is written under that point's name and kind
+        void Turns(RoutePlan leg, int first, int last)
+        {
+            foreach (var t in leg.Turns)
+            {
+                int i = -1;
+                for (int k = first; k < last && i < 0; k++) if (V3.Distance(p.Waypoints[k].Pos, t.Point) < 1) i = k;
+                if (i >= 0) cur = i;
+                double arrive = t.Lead > 1 ? Math.Max(100, t.Cut) : i >= 0 ? DetourArrive : 100;
+                Wp(sb, t.Lead > 1 ? t.Corner : t.Point, arrive, i < 0 || p.Waypoints[i].User ? "waypoint" : "detour", i >= 0 ? p.Waypoints[i].Name : "Bend to " + leg.TargetName);
+            }
+        }
         sb.Append(Header).Append('\n');
         sb.Append("version=").Append(Version).Append('\n');
         sb.Append("id=").Append(id).Append('\n');
@@ -233,7 +245,7 @@ public static class RouteExport
         sb.Append("clearance=").Append(N(p.Clearance)).Append('\n');
         sb.Append("eta=").Append(double.IsNaN(p.Eta) ? "0" : N(Math.Round(p.Eta))).Append('\n');
         if (p.Legs.Count == 1 && p.Final.Curved)
-            Curve(sb, p.Final, stop, p.TargetName); // parabolic: one curve through all the points
+            Turns(p.Final, p.Next, p.Waypoints.Count); // parabolic: one turn burn at each point
         else
             for (int i = p.Next; i < p.Waypoints.Count; i++)
             {
@@ -241,11 +253,11 @@ public static class RouteExport
                 var prev = i > 0 ? p.Waypoints[i - 1].Pos : p.Start;
                 var next = i + 1 < p.Waypoints.Count ? p.Waypoints[i + 1].Pos : stop;
                 int leg = i - p.Next;
-                if (leg < p.Legs.Count && p.Legs[leg].Curved) Curve(sb, p.Legs[leg], p.Waypoints[i].Pos, p.Waypoints[i].Name);
+                if (leg < p.Legs.Count && p.Legs[leg].Curved) Turns(p.Legs[leg], 0, 0); // the bend you dragged
                 Wp(sb, p.Waypoints[i].Pos, ArriveFor(prev, p.Waypoints[i].Pos, next), p.Waypoints[i].User ? "waypoint" : "detour", p.Waypoints[i].Name);
             }
         cur = p.Waypoints.Count;
-        if (p.Legs.Count > 1 && p.Final.Curved) Curve(sb, p.Final, stop, p.TargetName);
+        if (p.Legs.Count > 1 && p.Final.Curved) Turns(p.Final, 0, 0);
         if (why == "station")
         {
             var last = p.Waypoints.Count > 0 ? p.Waypoints[p.Waypoints.Count - 1].Pos : p.Start;
@@ -257,42 +269,6 @@ public static class RouteExport
             foreach (var x in leg.Crossings)
                 sb.Append("border=").Append(Xyz(x.Pos)).Append(',').Append(x.From.Dx).Append(',').Append(x.To.Dx).Append('\n');
         return sb.ToString();
-    }
-
-    /// <summary>Most curve points sent per leg: the PB steers from one to the next.</summary>
-    public const int CurvePoints = 40;
-
-    /// <summary>
-    /// A curved leg as "curve" points the autopilot flies through without stopping (turning its drives partly sideways
-    /// to bend its path), ending short of where it stops (<paramref name="end"/>), so none lies beyond the stop.
-    /// </summary>
-    private static void Curve(StringBuilder sb, RoutePlan leg, V3 end, string name)
-    {
-        double step = Math.Max(500, leg.Distance / CurvePoints), keep = V3.Distance(end, leg.Target) * 1.5 + 1000;
-        var pts = CurvePts(leg, step);
-        for (int i = 0; i < pts.Count; i++)
-            if (V3.Distance(pts[i], leg.Target) > keep && V3.Distance(pts[i], end) > step * 0.5)
-            {
-                // reached no sooner than a quarter of the way from its neighbours, so a tight bend's points are flown
-                double near = Math.Min(V3.Distance(i > 0 ? pts[i - 1] : leg.Start, pts[i]), V3.Distance(pts[i], i + 1 < pts.Count ? pts[i + 1] : end));
-                Wp(sb, pts[i], Math.Max(100, Math.Min(Math.Min(DetourArrive, step * 0.25), near * 0.25)), "curve", "Curving to " + name);
-            }
-    }
-
-    /// <summary>How far the straight lines between a curved leg's points may leave its curve (m).</summary>
-    public const double CurveTolerance = 500;
-
-    /// <summary>
-    /// A curved leg's points for the autopilot: about <see cref="CurvePoints"/> along it, more where it bends tightly
-    /// (the corners round a world), so the lines between them stay within <see cref="CurveTolerance"/> of the curve
-    /// (looser only if that would take more than twice as many points).
-    /// </summary>
-    public static List<V3> CurvePts(RoutePlan leg, double step)
-    {
-        double tol = CurveTolerance;
-        var pts = RouteCurve.Thin(leg.Curve, step, tol);
-        for (int n = 0; n < 8 && pts.Count > CurvePoints * 2; n++) pts = RouteCurve.Thin(leg.Curve, step, tol *= 2);
-        return pts;
     }
 
     /// <summary>A waypoint's reach radius: <see cref="DetourArrive"/>, but at most a quarter of the shorter leg either side

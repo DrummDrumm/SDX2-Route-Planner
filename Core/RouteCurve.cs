@@ -4,72 +4,118 @@ using System.Collections.Generic;
 namespace SDX2_RoutePlanner;
 
 /// <summary>
-/// Curved legs. A leg bent through one point is a parabola (a quadratic Bézier with that point at its middle); through
-/// several, a smooth (centripetal Catmull-Rom) curve. The ship flies it without stopping at the points: it turns its
-/// drives partly sideways (a perpendicular burn) to bend its path, so the corner speed is limited by
-/// <see cref="TurnShare"/> of its acceleration over the bend's radius. Game-free so it can be tested.
+/// Curved legs, flown as one turn burn at each point. Between the points the ship flies straight. At a point it holds
+/// one heading and burns at full thrust for a set time: that swings its velocity from the leg before onto the leg
+/// after without changing its speed, and the path it takes is a parabola. The parabola's tip is the point itself,
+/// so the route still passes through every point. Game-free so it can be tested.
+/// <para>
+/// The numbers, for a turn of angle θ at speed v with acceleration a: the heading is the change of direction
+/// (out − in), the burn lasts 2·v·sin(θ/2)/a, it starts and ends v²·sin(θ/2)/a (the lead) from the corner the two
+/// straight lines meet at, and it cuts inside that corner by half the lead times sin(θ/2). The corner sits that far
+/// outside the point, so the tip of the parabola is on the point.
+/// </para>
 /// </summary>
 public static class RouteCurve
 {
-    /// <summary>Share of the acceleration a bend may take sideways (the rest is left for speeding up or braking).</summary>
-    public const double TurnShare = 0.6;
-
-    /// <summary>The curve from a through the points to b, as a polyline (a and b included).</summary>
-    public static List<V3> Build(V3 a, IList<V3> through, V3 b, int perSpan = 32)
+    /// <summary>One turn burn: where it starts and ends, which way the drives point, how long and how fast.</summary>
+    public struct Turn
     {
-        var res = new List<V3>();
-        // one point near the middle (a leg you bent): a parabola with it at its middle. One well off the middle (a
-        // detour close to the ship, say) would pull the parabola's control point out behind the start, sending the
-        // ship backwards into a U-turn first: that goes through the smooth curve below instead.
-        double d1 = through.Count == 1 ? V3.Distance(a, through[0]) : 0, d2 = through.Count == 1 ? V3.Distance(through[0], b) : 0;
-        if (through.Count == 1 && d1 + d2 > 0 && Math.Abs(d1 / (d1 + d2) - 0.5) < 0.15)
+        /// <summary>The route's point: the tip of the parabola, flown through.</summary>
+        public V3 Point;
+        /// <summary>Where the straight lines before and after meet (outside the point by <see cref="Cut"/>).</summary>
+        public V3 Corner;
+        /// <summary>Where the burn starts and ends (on the straight lines, <see cref="Lead"/> from the corner).</summary>
+        public V3 Entry, Exit;
+        /// <summary>Directions of travel before and after the turn.</summary>
+        public V3 In, Out;
+        /// <summary>The one direction the drives push in for the whole turn (zero when there's no turn).</summary>
+        public V3 Heading;
+        /// <summary>The speed the turn is planned at (m/s), the burn's length (s), the lead and the cut (m), sin(θ/2).</summary>
+        public double Speed, BurnTime, Lead, Cut, SinHalf;
+        /// <summary>The acceleration the turn is planned on (m/s²).</summary>
+        public double Accel;
+        /// <summary>Indexes of <see cref="Entry"/> and <see cref="Exit"/> in the leg's polyline.</summary>
+        public int EntryIndex, ExitIndex;
+        /// <summary>The turn in degrees.</summary>
+        public double Degrees => 2 * Math.Asin(Math.Min(1, SinHalf)) * 180 / Math.PI;
+    }
+
+    /// <summary>
+    /// The turn burn at <paramref name="at"/> going prev → at → next, at no more than <paramref name="maxSpeed"/>: as fast
+    /// as fits in half the shorter straight either side (so the turns of neighbouring points never overlap).
+    /// accel: m/s² (0 = not known: the turn is drawn using all that room, at <paramref name="maxSpeed"/>).
+    /// fromRest / toRest: the ship starts at rest at prev / stops at next, so the turn is no faster than it can get up
+    /// to (or down from) on the straight between: v² sin(θ/2)/a of it is the turn's lead, v²/2a the burn (or brake).
+    /// </summary>
+    public static Turn MakeTurn(V3 prev, V3 at, V3 next, double accel, double maxSpeed, bool fromRest = false, bool toRest = false)
+    {
+        var t = new Turn { Point = at, Corner = at, Entry = at, Exit = at, Speed = maxSpeed };
+        var corner = at;
+        for (int k = 0; k < 12; k++)
         {
-            var c = through[0] * 2 - (a + b) * 0.5;
-            int n = perSpan * 2;
-            for (int i = 0; i <= n; i++)
+            var u1 = (corner - prev).Normalized; var u2 = (next - corner).Normalized;
+            if (u1.LengthSq < 0.5 || u2.LengthSq < 0.5) return t;
+            double sh = Math.Sqrt(Math.Max(0, (1 - u1.Dot(u2)) / 2));
+            t.In = u1; t.Out = u2; t.SinHalf = sh;
+            if (sh < 1e-4)
             {
-                double s = i / (double)n;
-                res.Add(a * ((1 - s) * (1 - s)) + c * (2 * s * (1 - s)) + b * (s * s));
+                t.Corner = t.Entry = t.Exit = at; t.Lead = t.Cut = t.BurnTime = 0; t.Heading = V3.Zero; t.Speed = maxSpeed;
+                return t;
             }
-            return res;
+            double room = Math.Min(V3.Distance(prev, corner), V3.Distance(corner, next)) / 2;
+            double v, lead;
+            if (accel > 0.01)
+            {
+                v = Math.Min(maxSpeed, Math.Sqrt(accel * room / sh));
+                if (fromRest) v = Math.Min(v, Math.Sqrt(accel * V3.Distance(prev, corner) / (sh + 0.5)));
+                if (toRest) v = Math.Min(v, Math.Sqrt(accel * V3.Distance(corner, next) / (sh + 0.5)));
+                lead = v * v * sh / accel;
+            }
+            else { v = maxSpeed; lead = room; }
+            t.Speed = v; t.Lead = lead; t.Cut = lead * sh / 2;
+            t.Heading = (u2 - u1).Normalized;
+            t.BurnTime = accel > 0.01 ? 2 * v * sh / accel : 0;
+            corner = at - t.Heading * t.Cut; // outside the point, so the tip of the parabola lands on it
+            t.Corner = corner;
         }
-        var pts = new List<V3> { a };
-        pts.AddRange(through);
-        pts.Add(b);
-        for (int i = 0; i + 1 < pts.Count; i++)
+        t.Entry = t.Corner - t.In * t.Lead;
+        t.Exit = t.Corner + t.Out * t.Lead;
+        return t;
+    }
+
+    /// <summary>
+    /// Where a turn's burn has the ship <paramref name="s"/> (0..1) of the way through it: a quadratic Bézier with the
+    /// corner as its control point, which is exactly constant acceleration along <see cref="Turn.Heading"/>.
+    /// </summary>
+    public static V3 Along(V3 entry, V3 corner, V3 exit, double s) => entry * ((1 - s) * (1 - s)) + corner * (2 * s * (1 - s)) + exit * (s * s);
+    public static V3 Along(Turn t, double s) => t.Entry * ((1 - s) * (1 - s)) + t.Corner * (2 * s * (1 - s)) + t.Exit * (s * s);
+
+    /// <summary>
+    /// The leg from a through the points to b as a polyline: straight between the turns, each turn's parabola sampled
+    /// <paramref name="perTurn"/> times. <paramref name="turns"/> gets one turn per through point, in order.
+    /// <paramref name="turnAccel"/> / <paramref name="turnTop"/>: each turn's own acceleration and top speed (the
+    /// lower of the two legs it joins), when the legs have their own limits; null: accel and maxSpeed for all.
+    /// </summary>
+    public static List<V3> Build(V3 a, IList<V3> through, V3 b, double accel, double maxSpeed, out List<Turn> turns, int perTurn = 24,
+        IList<double> turnAccel = null, IList<double> turnTop = null)
+    {
+        turns = new List<Turn>();
+        var res = new List<V3> { a };
+        for (int i = 0; i < through.Count; i++)
         {
-            var p1 = pts[i]; var p2 = pts[i + 1];
-            var p0 = i > 0 ? pts[i - 1] : p1 * 2 - p2;
-            var p3 = i + 2 < pts.Count ? pts[i + 2] : p2 * 2 - p1;
-            for (int k = 0; k < perSpan; k++) res.Add(CatmullRom(p0, p1, p2, p3, k / (double)perSpan));
+            var prev = i > 0 ? through[i - 1] : a;
+            var next = i + 1 < through.Count ? through[i + 1] : b;
+            var t = MakeTurn(prev, through[i], next, turnAccel != null ? turnAccel[i] : accel, turnTop != null ? turnTop[i] : maxSpeed, i == 0, i == through.Count - 1);
+            t.Accel = turnAccel != null ? turnAccel[i] : accel;
+            t.EntryIndex = res.Count;
+            if (t.Lead <= 1) res.Add(through[i]);
+            else for (int k = 0; k <= perTurn; k++) res.Add(Along(t, k / (double)perTurn));
+            t.ExitIndex = res.Count - 1;
+            turns.Add(t);
         }
         res.Add(b);
         return res;
     }
-
-    private static V3 CatmullRom(V3 p0, V3 p1, V3 p2, V3 p3, double u)
-    {
-        double K(V3 x, V3 y) => Math.Max(1e-3, Math.Sqrt(V3.Distance(x, y)));
-        double t0 = 0, t1 = t0 + K(p0, p1), t2 = t1 + K(p1, p2), t3 = t2 + K(p2, p3);
-        double t = t1 + (t2 - t1) * u;
-        var a1 = p0 * ((t1 - t) / (t1 - t0)) + p1 * ((t - t0) / (t1 - t0));
-        var a2 = p1 * ((t2 - t) / (t2 - t1)) + p2 * ((t - t1) / (t2 - t1));
-        var a3 = p2 * ((t3 - t) / (t3 - t2)) + p3 * ((t - t2) / (t3 - t2));
-        var b1 = a1 * ((t2 - t) / (t2 - t0)) + a2 * ((t - t0) / (t2 - t0));
-        var b2 = a2 * ((t3 - t) / (t3 - t1)) + a3 * ((t - t1) / (t3 - t1));
-        return b1 * ((t2 - t) / (t2 - t1)) + b2 * ((t - t1) / (t2 - t1));
-    }
-
-    /// <summary>Radius of the circle through three points (infinite when they're in a line).</summary>
-    public static double Radius(V3 p, V3 q, V3 r)
-    {
-        var a = q - p; var b = r - q; var c = r - p;
-        double cross = a.Cross(b).Length;
-        return cross < 1e-9 * Math.Max(1, a.Length * b.Length) ? double.PositiveInfinity : a.Length * b.Length * c.Length / (2 * cross);
-    }
-
-    /// <summary>The fastest a bend of radius r can be flown with acceleration a (<see cref="TurnShare"/> of it sideways).</summary>
-    public static double CornerSpeed(double r, double a) => double.IsInfinity(r) || a <= 0 ? double.PositiveInfinity : Math.Sqrt(TurnShare * a * r);
 
     /// <summary>
     /// Flip and burn: the fastest the ship can pass corner b of a → b → c and still turn onto the new course fairly
@@ -84,29 +130,5 @@ public static class RouteCurve
         if (sh < 1e-6) return maxSpeed;
         double room = Math.Min(V3.Distance(a, b), V3.Distance(b, c)) / 2;
         return Math.Min(maxSpeed, Math.Min(Math.Sqrt(2 * accel * tol) / sh, Math.Sqrt(accel * room / sh)));
-    }
-
-    /// <summary>
-    /// A subset of the polyline for the autopilot: about every <paramref name="step"/> metres, ends left out, and
-    /// wherever the curve bends: a point is kept when the straight line past it (from the last one kept to the next
-    /// sample) would leave the curve by more than <paramref name="tol"/> metres (0 = by distance only). Without that,
-    /// the tight corners round a world right at the start of a long route (far shorter than a step) were all dropped
-    /// and the ship was sent straight through the world.
-    /// </summary>
-    public static List<V3> Thin(IList<V3> curve, double step, double tol = 0)
-    {
-        var res = new List<V3>();
-        double run = 0;
-        int from = 0; // the last point kept (the start at first)
-        for (int i = 1; i + 1 < curve.Count; i++)
-        {
-            run += V3.Distance(curve[i - 1], curve[i]);
-            bool keep = run >= step;
-            if (!keep && tol > 0)
-                for (int k = from + 1; k <= i && !keep; k++)
-                    keep = V3.SegmentDistance(curve[from], curve[i + 1], curve[k], out _) > tol;
-            if (keep) { res.Add(curve[i]); run = 0; from = i; }
-        }
-        return res;
     }
 }

@@ -37,15 +37,18 @@ public static class ManualGuide
     public static string Text(string target, int index, int count, string nextName, V3 nextPos, string afterName, V3 afterPos,
         V3 ship, V3 vel, double distLeft, double eta, string fnbPick, out string sub)
     {
-        string text = "to " + Names.Short(target);
-        if (count > 1) text += "    point " + (index + 1) + " of " + count;
-        text += "    " + Fmt.Dist(distLeft);
+        // with points on the way, the line says which one is flown to now and how far it is; the destination and
+        // the whole distance come after (the points behind are the filled segments under the line)
+        string next = Names.Short(nextName);
+        bool onTheWay = count > 1 && index + 1 < count;
+        string text = onTheWay ? "next " + next + " (" + (index + 1) + " of " + count + ")    " + Fmt.Dist(V3.Distance(ship, nextPos))
+            : "to " + Names.Short(target) + (count > 1 ? " (" + (index + 1) + " of " + count + ")" : "") + "    " + Fmt.Dist(distLeft);
         double speed = vel.Length;
         if (speed >= 1) text += "    " + Fmt.Speed(speed);
+        if (onTheWay) text += "    " + Names.Short(target) + " " + Fmt.Dist(distLeft);
         if (eta > 0 && !double.IsInfinity(eta)) text += "    ETA " + Fmt.Time(eta);
 
-        string next = Names.Short(nextName);
-        if (fnbPick != nextName) { sub = "Pick \"" + next + "\" in N"; return text; }
+        if (fnbPick != nextName) { sub = "Pick \"" + next + "\" in N" + (afterName != null ? "    then " + Names.Short(afterName) : ""); return text; }
         double t = TimeTo(ship, vel, nextPos), turn = afterName != null ? TurnAngle(ship, nextPos, afterPos) : 0;
         if (afterName != null && turn >= MinTurn && !double.IsNaN(t) && t <= TurnWarn)
             sub = "Turn " + Fmt.Num(turn, "0") + "° at " + next + " for " + Names.Short(afterName) + " in " + Fmt.Time(t);

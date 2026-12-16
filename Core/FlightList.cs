@@ -25,6 +25,8 @@ public static class FlightList
         public bool Through;
         /// <summary>The speed written after through, m/s (NaN: none).</summary>
         public double Speed = double.NaN;
+        /// <summary>The reach written after within, metres (0: none). On a parabolic route's turn point: the turn's cut.</summary>
+        public double Within;
         /// <summary>The terms the planner carries along as written: "cap 800 wait 60 face next" (empty: none).</summary>
         public string Terms = "";
         /// <summary>Its line in the text, from 1.</summary>
@@ -86,8 +88,9 @@ public static class FlightList
             bool next = i + 1 < t.Length;
             if (k == "stop") p.Stop = true;
             else if (k == "through") { p.Through = true; if (next && Num(t[i + 1], out double sp)) { p.Speed = sp; i++; } }
-            else if (k == "within" && next && Num(t[i + 1], out _)) i++;
+            else if (k == "within" && next && Num(t[i + 1], out double wr)) { p.Within = Math.Max(0, wr); i++; }
             else if (k == "cap" && next && Num(t[i + 1], out double cap) && cap > 0) { terms.Add("cap " + t[i + 1]); i++; }
+            else if ((k == "burn" || k == "brake") && next && Num(t[i + 1].TrimEnd('%'), out double pc) && pc > 0 && pc <= 100) { terms.Add(k + " " + t[i + 1].TrimEnd('%')); i++; }
             else if (k == "wait" && next && Time(t[i + 1])) { terms.Add("wait " + t[i + 1].ToLowerInvariant()); i++; }
             else if (k == "face" && next && Facing(t[i + 1])) { terms.Add("face " + t[i + 1].ToLowerInvariant()); i++; }
             else break;

@@ -171,6 +171,41 @@ public sealed class MapTheme
     public MapTheme Base => baseTheme ?? this;
     private MapTheme baseTheme;
 
+    /// <summary>
+    /// A copy of another plugin's theme with the same fields (the System Map's own MapTheme, a separate type in its own
+    /// assembly): each field of this class is read by name from the other object. Colours are copied by R, G, B, A, the
+    /// style by its number, and a theme it refers to (its base) by name. Null if the object is null or nothing matched.
+    /// </summary>
+    public static MapTheme CopyOf(object other)
+    {
+        if (other == null) return null;
+        if (other is MapTheme same) return same;
+        const System.Reflection.BindingFlags f = System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.NonPublic;
+        var ot = other.GetType();
+        var t = new MapTheme();
+        int copied = 0;
+        foreach (var mine in typeof(MapTheme).GetFields(f))
+        {
+            var theirs = ot.GetField(mine.Name, f);
+            if (theirs == null) continue;
+            object v = theirs.GetValue(other);
+            if (v == null) continue;
+            var ft = mine.FieldType;
+            if (ft == theirs.FieldType) mine.SetValue(t, v);
+            else if (ft == typeof(MapColor))
+            {
+                var vt = v.GetType();
+                byte B(string n) => vt.GetField(n)?.GetValue(v) is byte b ? b : (byte)0;
+                mine.SetValue(t, new MapColor(B("R"), B("G"), B("B"), B("A")));
+            }
+            else if (ft.IsEnum && v.GetType().IsEnum) mine.SetValue(t, Enum.ToObject(ft, Convert.ToInt32(v)));
+            else if (ft == typeof(MapTheme)) mine.SetValue(t, Find(v.GetType().GetField("Name")?.GetValue(v) as string));
+            else continue;
+            copied++;
+        }
+        return copied > 0 && t.Name != null ? t : null;
+    }
+
     /// <summary>The next theme after this one (K in the full map): a built-in one.</summary>
     public MapTheme Next() => All[(Array.IndexOf(All, Base) + 1) % All.Length];
 

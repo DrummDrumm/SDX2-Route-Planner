@@ -28,7 +28,6 @@ internal static class SidePreview
 
     private static readonly GameCanvas canvas = new GameCanvas();
     private static readonly PanelUi ui = new PanelUi();
-    private static readonly List<string> userNames = new List<string>();
     private static double nextRoute, promptUntil, lastDraw;
     private static int lastNext = -1;
     private static string lastTarget, prevSel;
@@ -108,6 +107,7 @@ internal static class SidePreview
         Tracker.Clear(); Tracker.Hold = Tracker.Adding = false;
         lastNext = -1;
         routePanel = adding = false;
+        FullMapPanel.Reset();
         ownName = ownTarget = fnbName = fnbSeen = null; shipWas = null; awayFromTarget = false;
         padCaptured = false; ui.Focus = -1;
         Seat.Reset(); GridObstacles.Reset();
@@ -199,6 +199,7 @@ internal static class SidePreview
     public static void Update(double now)
     {
         FillSnap(now);
+        FullMapPanel.Update(now);
         // the route stays until you clear it or arrive (getting out of the seat, or respawning, doesn't drop it)
         Seat.Update(Snap.InCockpit, Snap.CharacterId, Snap.Dead);
         bool was = navOpen;
@@ -208,16 +209,12 @@ internal static class SidePreview
             // F&B closed the list on a pick (our patch missing or bypassed): open it again
             if (Plugin.Settings.KeepNavOpen && !closingSelf && fnbName != null && fnbName != prevSel)
             { FlipAndBurnLink.OpenNavMenu(); navOpen = true; }
-            else
-            {
-                adding = false;
-                if (now > panelGrace) routePanel = false;
-            }
+            else adding = false; // the Route Plan stays up: CLOSE, Esc or the plan key put it away
         }
         prevSel = fnbName;
         closingSelf = false;
         if (!navOpen) panelDismissed = false;
-        if (!navOpen && now > panelGrace) { routePanel = false; adding = false; }
+        if (!navOpen && now > panelGrace) adding = false;
 
         if (ShipChanged()) NewShip();
         GridObstacles.Update(now);
@@ -243,6 +240,7 @@ internal static class SidePreview
             Tracker.Hold = routePanel;
             Tracker.Adding = routePanel && adding;
             Tracker.Curved = Limits.Parabolic;
+            Tracker.FollowShip = !PbRoute.Flying;
             Tracker.Update(Snap.FnbTargetName, Snap.FnbTarget, Snap.HasShip, Snap.ShipPos, Snap.ShipVel, Snap.MaxAccel, Snap.MaxSpeed);
             UpdateWater();
             Project();
@@ -343,7 +341,8 @@ internal static class SidePreview
         else if (Binds.Plan.Pressed())
         {
             // again with the list and the panel up: close them (as N does)
-            if (navOpen && (routePanel || Path == null)) { closingSelf = true; FlipAndBurnLink.CloseNavMenu(); }
+            if (navOpen && (routePanel || Path == null)) { closingSelf = true; FlipAndBurnLink.CloseNavMenu(); routePanel = false; }
+            else if (routePanel) routePanel = adding = false; // the Route Plan up without the list: put it away
             else PlanKey();
         }
         else switch (GamePad.Pressed())
@@ -368,6 +367,7 @@ internal static class SidePreview
             adding = false; panelGrace = 0;
             return true;
         }
+        if (routePanel) { routePanel = adding = false; return true; } // the Route Plan left up after the list closed
         return false;
     }
 
@@ -402,6 +402,11 @@ internal static class SidePreview
         if (!(Snap.WaterRate > 0)) { Snap.WaterUse = double.NaN; return; }
         var p = Tracker.PathWith(Snap.WaterThrust, brake, Limits.MaxSpeed, Snap.ShipVel, Snap.MaxAccel, Snap.MaxSpeed);
         Snap.WaterUse = p == null ? double.NaN : RouteFuel.Litres(p, Snap.MaxAccel, Snap.WaterRate);
+        // the water row's "max N % thrust": the highest burn any leg ahead uses (a leg's own limit can be above the route's)
+        if (p != null)
+            foreach (var kv in Tracker.LegLimits)
+                if (kv.Value.ThrustPct > 0 && p.LegTo(kv.Key) >= 0)
+                    Snap.WaterThrust = Math.Max(Snap.WaterThrust, Math.Min(100, kv.Value.ThrustPct) / 100);
     }
 
     // ---- the route plan as text ----
@@ -411,7 +416,28 @@ internal static class SidePreview
     {
         var p = Path;
         if (p == null) return "";
-        return RoutePrint.GpsList(p, Snap.WaterUse, Limits.ThrustFraction(), Limits.BrakeFraction(), pointTerms, clearTerm);
+        return RoutePrint.GpsList(p, Snap.WaterUse, Limits.ThrustFraction(), Limits.BrakeFraction(), TermsWithLegs(), clearTerm);
+    }
+
+    /// <summary>The pilot's terms by point name, with each leg's own limits (cap / burn / brake) added on the line of the
+    /// point the leg ends at.</summary>
+    private static Dictionary<string, string> TermsWithLegs()
+    {
+        var all = new Dictionary<string, string>(pointTerms);
+        foreach (var kv in Tracker.LegLimits)
+        {
+            string t = kv.Value.Terms();
+            if (t.Length == 0) continue;
+            all.TryGetValue(kv.Key, out var had);
+            // after "stop", ahead of wait and face
+            bool stop = had == "stop" || had != null && had.StartsWith("stop ");
+            string rest = stop ? had.Substring(4).Trim() : had ?? "";
+            all[kv.Key] = ((stop ? "stop " : "") + t + " " + rest).Trim();
+        }
+        // a bent leg's bend point ("Bend to X") flies the first half of that leg: the same limits
+        foreach (var kv in Tracker.LegLimits)
+            if (Tracker.Bends.ContainsKey(kv.Key) && kv.Value.Terms().Length > 0 && !all.ContainsKey("Bend to " + kv.Key)) all["Bend to " + kv.Key] = kv.Value.Terms();
+        return all;
     }
 
     // what the pilot wrote in the plan's text that the planner only carries along: terms by point name, and the clear line
@@ -470,7 +496,18 @@ internal static class SidePreview
         }
         bool termsWere = pointTerms.Count > 0 || !double.IsNaN(clearTerm);
         pointTerms.Clear();
-        foreach (var kv in e.Terms) pointTerms[kv.Key] = kv.Value;
+        // cap, burn and brake on a point's line are that leg's own limits (planned with, and set in the route panel)
+        var legsWere = new Dictionary<string, LegLimit>(Tracker.LegLimits);
+        Tracker.LegLimits.Clear();
+        foreach (var kv in e.Terms)
+        {
+            var leg = LegLimit.Take(kv.Value, out string rest);
+            if (leg != null) Tracker.LegLimits[kv.Key] = leg;
+            if (rest.Length > 0) pointTerms[kv.Key] = rest;
+        }
+        bool legsSame = legsWere.Count == Tracker.LegLimits.Count;
+        foreach (var kv in legsWere) legsSame &= Tracker.LegLimits.TryGetValue(kv.Key, out var now) && now.SameAs(kv.Value);
+        if (!legsSame) said.Add(Tracker.LegLimits.Count == 0 ? "legs back to the route's limits" : Tracker.LegLimits.Count == 1 ? "1 leg with its own limits" : Tracker.LegLimits.Count + " legs with their own limits");
         clearTerm = e.Clear;
         if (pointTerms.Count > 0 || !double.IsNaN(clearTerm) || termsWere) said.Add("terms");
         nextRoute = 0;
@@ -648,6 +685,7 @@ internal static class SidePreview
         Tracker.Update(Name(n - 1), end, Snap.HasShip, Snap.ShipPos, Snap.ShipVel, Snap.MaxAccel, Snap.MaxSpeed);
         nextRoute = 0;
         if (open) PlanKey();
+        else FullMapPanel.Picked(Name(n - 1)); // set from the full map: the Route Plan comes up on it
         PublishNow();
         if (!open && string.IsNullOrWhiteSpace(title)) return true; // set from a map (a drag sets it every frame): no notice
         Notify((string.IsNullOrWhiteSpace(title) ? "Route" : title.Trim()) + ": " + n + (n == 1 ? " stop" : " stops") + " to " + Name(n - 1) + ".");
@@ -985,38 +1023,48 @@ internal static class SidePreview
     {
         var cam = Sandbox.Game.World.MySector.MainCamera;
         if (cam == null || path.Legs.Count == 0) return false;
-        var real = BurnGuide.HandLeg(path); // ends where the route stops, not on a world's centre
-        var leg = BurnGuide.Padded(real, Snap.ShipPos, Snap.ShipVel); // with a pilot's slack
-        var phase = BurnGuide.PhaseOf(leg);
+        // a parabolic route (or a leg you bent): straight stretches between turn burns, each turn one heading held
+        var step = BurnGuide.TurnStep(path, Snap.ShipPos, Snap.ShipVel, Snap.MaxAccel);
+        bool turning = step != null && step.InTurn;
+        var real = step != null ? step.Real : BurnGuide.HandLeg(path); // ends where the route stops, not on a world's centre
+        var leg = turning ? null : BurnGuide.Padded(real, Snap.ShipPos, Snap.ShipVel); // with a pilot's slack
+        var phase = turning ? BurnGuide.Phase.Turn : BurnGuide.PhaseOf(leg);
         int n = path.Next;
-        var from = n > 0 && n - 1 < path.Waypoints.Count ? path.Waypoints[n - 1].Pos : Tracker.PlanFrom;
-        var to = n < path.Waypoints.Count ? path.Waypoints[n].Pos : path.Target;
-        double accel = phase == BurnGuide.Phase.Brake && leg.BrakeAccel > 0 ? leg.BrakeAccel : leg.MaxAccel;
-        var aim = BurnGuide.Aim(from, to, Snap.ShipPos, Snap.ShipVel, accel, phase);
+        var from = step != null ? step.From : n > 0 && n - 1 < path.Waypoints.Count ? path.Waypoints[n - 1].Pos : Tracker.PlanFrom;
+        var to = step != null ? step.To : n < path.Waypoints.Count ? path.Waypoints[n].Pos : path.Target;
+        double accel = turning ? 0 : phase == BurnGuide.Phase.Brake && leg.BrakeAccel > 0 ? leg.BrakeAccel : leg.MaxAccel;
+        var aim = turning ? step.Turn.Heading : BurnGuide.Aim(from, to, Snap.ShipPos, Snap.ShipVel, accel, phase);
         if (aim.LengthSq < 0.5) return false;
         var proj = cam.ProjectionMatrix;
         float margin = px * 2.5f, foot = sh * 0.21f; // edge marks stay above the game's toolbar and gauges
         BurnGuide.Project(ToCam(cam, Snap.ShipFwd), proj.M11, proj.M22, sw, sh, margin, out float nx, out float ny, out bool noseOn);
         BurnGuide.Project(ToCam(cam, aim), proj.M11, proj.M22, sw, sh, margin, foot, out float ax, out float ay, out bool aimOn);
         if (!aimOn) BurnGuide.Clear(line, px, sh, ax, ref ay); // an edge mark and its label stay off the MANUAL line
-        string after = n < path.Waypoints.Count ? (n + 1 < path.Waypoints.Count ? path.Waypoints[n + 1].Name : path.TargetName) : null;
-        // how hard to thrust, and where the ship stops against the point at the slowing it has now
-        var toPoint = real.Target - Snap.ShipPos;
-        double dist = toPoint.Length, closing = dist > 1 ? Snap.ShipVel.Dot(toPoint) / dist : 0;
-        double decel = Decel(closing);
-        double pct = BurnGuide.ThrustPct(phase, leg.MaxAccel, Snap.MaxAccel, dist, closing, real.EndSpeed);
-        double err = BurnGuide.StopError(phase, dist, closing, real.EndSpeed, decel, Snap.MaxAccel);
-        string stop = BurnGuide.StopText(phase, err, dist);
-        bool bad = !double.IsNaN(err) && (err > 0 || phase != BurnGuide.Phase.Brake) && stop != null && !stop.StartsWith("stops");
-        // where the nose goes at the next change (the flip, or the turn onto the next leg)
-        V3? afterPos = n < path.Waypoints.Count ? (n + 1 < path.Waypoints.Count ? path.Waypoints[n + 1].Pos : path.Target) : (V3?)null;
-        var nextAim = BurnGuide.NextAim(leg, phase, from, to, afterPos, out string nextLabel);
+        string after = step != null ? (step.HasTurn ? step.After : null)
+            : n < path.Waypoints.Count ? (n + 1 < path.Waypoints.Count ? path.Waypoints[n + 1].Name : path.TargetName) : null;
+        // how hard to thrust, and whether full thrust still stops the ship in time (a turn: the push it takes)
+        double pct = step?.TurnPct ?? double.NaN, err = double.NaN, dist = 0;
+        if (!turning)
+        {
+            var toPoint = real.Target - Snap.ShipPos;
+            dist = toPoint.Length;
+            double closing = dist > 1 ? Snap.ShipVel.Dot(toPoint) / dist : 0;
+            pct = BurnGuide.ThrustPct(phase, leg.MaxAccel, Snap.MaxAccel, dist, closing, real.EndSpeed);
+            err = BurnGuide.StopError(phase, dist, closing, real.EndSpeed, Snap.MaxAccel);
+        }
+        string stop = stopCall.Update(Plugin.Now, phase, err, dist, out bool bad);
+        // where the nose goes at the next change (the flip, or the turn: onto the next leg, or a turn burn's heading)
+        V3? afterPos = step != null ? (step.HasTurn ? step.Turn.Corner + step.Turn.Out * 1000 : (V3?)null)
+            : n < path.Waypoints.Count ? (n + 1 < path.Waypoints.Count ? path.Waypoints[n + 1].Pos : path.Target) : (V3?)null;
+        string nextLabel = null;
+        var nextAim = turning ? V3.Zero : BurnGuide.NextAim(leg, phase, from, to, afterPos, out nextLabel);
+        if (nextLabel == "TURN" && step != null && step.HasTurn) nextAim = step.Turn.Heading;
         bool hasNext = nextLabel != null && nextAim.LengthSq > 0.5;
         double inT = !hasNext || !leg.HasBurnPlan ? double.NaN : nextLabel == "TURN" ? leg.Eta
             : phase == BurnGuide.Phase.Coast ? leg.CoastTime : leg.BurnTime + leg.CoastTime;
         string nextWhen = double.IsNaN(inT) || leg.TooFastToStop ? null : Fmt.Time(inT);
         double angle = BurnGuide.Angle(Snap.ShipFwd, aim);
-        string nextText = BurnGuide.Next(leg, phase, after);
+        string nextText = turning ? BurnGuide.TurnNext(step) : BurnGuide.Next(leg, phase, after);
         // the markers, for Protogen Systems Camera Overlays to draw; while it does, they are not drawn here
         var f = Snap.ShipFwd;
         AppDomain.CurrentDomain.SetData(CuesKey, new object[]
@@ -1046,7 +1094,7 @@ internal static class SidePreview
     /// <summary>
     /// The nose and aim markers handed to Protogen Systems Camera Overlays (AppDomain data, version 1), set each
     /// frame they apply and null otherwise: { 1, owner, UTC ticks, nose xyz, aim xyz, phase (Burn | Coast | Brake |
-    /// None), degrees between them, the next step's text, thrust % (NaN: none), where it stops (text or null), that
+    /// Turn | None; Turn: a turn burn, one heading held), degrees between them, the next step's text, thrust % (NaN: none), where it stops (text or null), that
     /// text is a warning, the next aim xyz or null, its label (FLIP | TURN | ...) or null, the time to it or null }.
     /// Directions are world unit vectors. A plugin that draws them sets <see cref="CuesTakenKey"/> to
     /// DateTime.UtcNow.Ticks each frame it does; while that is under a second old they are not drawn here.
@@ -1075,19 +1123,7 @@ internal static class SidePreview
         if (on) BurnGuide.Nose(canvas, px, nx, ny);
     }
 
-    private static double lastClosing = double.NaN, lastClosingAt, decelSmooth;
-
-    /// <summary>How hard the ship slows toward the point now (m/s2, + slowing), smoothed over about a second.</summary>
-    private static double Decel(double closing)
-    {
-        double now = Plugin.Now, dt = now - lastClosingAt;
-        if (double.IsNaN(lastClosing) || dt > 2 || dt < 0) { lastClosing = closing; lastClosingAt = now; decelSmooth = 0; return 0; }
-        if (dt < 0.2) return decelSmooth;
-        double d = (lastClosing - closing) / dt;
-        decelSmooth += (d - decelSmooth) * Math.Min(1, dt / 1.0);
-        lastClosing = closing; lastClosingAt = now;
-        return decelSmooth;
-    }
+    private static readonly StopReadout stopCall = new StopReadout();
 
     /// <summary>A world direction in the camera's frame (x right, y up, looking down -z).</summary>
     private static V3 ToCam(VRage.Game.Utils.MyCamera cam, V3 d)
@@ -1178,7 +1214,7 @@ internal static class SidePreview
             canvas.Text(text, promptBox.X + px, promptBox.Y + px * 0.38f, px, th.ApText.WithAlpha(fade));
             if (ui.Released && promptBox.Contains(mx, my)) PlanKey();
         }
-        if (!navOpen) return;
+        if (!navOpen && (!routePanel || !clear)) return; // left up after the list closed: not over another screen
         if (!routePanel)
         {
             // the Route Plan comes up with the list every time; after CLOSE it stays away until the list opens again
@@ -1189,9 +1225,7 @@ internal static class SidePreview
 
         // the route panel, on the other side of the list from the map
         PlanPlace(list, sw, sh, px, out float px0, out float pw);
-        userNames.Clear();
-        foreach (var u in Tracker.UserPoints) userNames.Add(u.Name);
-        var hit = PlanPanel.RoutePanel(ui, px0, list.Y, pw, sh, px, path, Limits, Snap.MaxSpeed, Snap.MaxAccel, userNames, adding, Binds.Copy.Display, now);
+        var hit = PlanPanel.RoutePanel(ui, px0, list.Y, pw, sh, px, path, Limits, Snap.MaxSpeed, Snap.MaxAccel, Binds.Copy.Display, CueState, Tracker.LegLimits, Snap);
         panelBox = hit.Panel;
         RouteHit(hit);
     }
@@ -1206,14 +1240,35 @@ internal static class SidePreview
         x = left ? list.X - margin - w : list.Right + margin;
     }
 
+    /// <summary>The Route Plan's Cues row: off, on, or on but held back while the Route Autopilot flies.</summary>
+    private static PlanPanel.CueRow CueState => !Plugin.Settings.FlightCues ? PlanPanel.CueRow.Off
+        : PbRoute.Flying ? PlanPanel.CueRow.AutopilotFlying : PlanPanel.CueRow.On;
+
+    private static void ToggleCues() { Plugin.Settings.FlightCues = !Plugin.Settings.FlightCues; Plugin.SaveSettings(); }
+
     private static void RouteHit(PlanPanel.RouteHit hit)
     {
+        if (hit.ToggleCues) ToggleCues();
         if (hit.Changed) nextRoute = 0;
-        if (hit.Remove >= 0) { Tracker.RemoveUser(hit.Remove); nextRoute = 0; }
-        if (hit.ToggleAdd) adding = !adding;
-        if (hit.Cancel) { routePanel = adding = false; panelDismissed = true; Plugin.SaveSettings(); }
+        if (hit.ClearRoute) Notify(ClearRoute(), true);
+        else if (hit.Cancel) { routePanel = adding = false; panelDismissed = true; Plugin.SaveSettings(); }
         else if (hit.CopyGps) { Plugin.SaveSettings(); Notify(CopyPlan(out bool ok), ok); }
         else if (hit.View) { Plugin.SaveSettings(); PlanScreen.Open(); }
+    }
+
+    /// <summary>The Route Plan over the map plugin's full map (FullMapPanel): the same panel and buttons as beside
+    /// the N list; CLOSE is the caller's. note: what a COPY said, for the caller to show (the HUD's notices are under the map).</summary>
+    internal static PlanPanel.RouteHit MapRoutePanel(PanelUi u, float x, float y, float w, float sh, float px, out string note)
+    {
+        note = null;
+        var hit = PlanPanel.RoutePanel(u, x, y, w, sh, px, Path, Limits, Snap.MaxSpeed, Snap.MaxAccel, Binds.Copy.Display, CueState, Tracker.LegLimits, Snap);
+        if (hit.ToggleCues) ToggleCues();
+        if (hit.Changed) nextRoute = 0;
+        if (hit.ClearRoute) note = ClearRoute();
+        else if (hit.CopyGps) { Plugin.SaveSettings(); note = CopyPlan(out _); }
+        else if (hit.View) { Plugin.SaveSettings(); PlanScreen.Open(); }
+        else if (hit.Cancel) Plugin.SaveSettings();
+        return hit;
     }
 
     /// <summary>ADD WAYPOINT is on in the route editor: a pick adds a waypoint.</summary>

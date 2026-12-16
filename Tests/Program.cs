@@ -68,6 +68,8 @@ internal static class Program
         UserWaypoints();
         Limits();
         PanelInput();
+        ThemeFromMap();
+        StopCallSteady();
         PadFocus();
         Trajectories();
         Render(outDir, "");
@@ -84,6 +86,7 @@ internal static class Program
         MapTheme.Current = MapTheme.Classic;
         Themes();
         Curves();
+        LegLimits();
         Estimates();
         Prints(outDir);
 
@@ -449,7 +452,7 @@ internal static class Program
                     RouteExport.Taken = new List<(V3, double)> { (s0 + new V3(0, 100, 0), 600) };
                     var s3 = RouteExport.StopPoint(sPath, out _);
                     Check(V3.Distance(s3, s0 + new V3(0, 100, 0)) >= 600 + RouteExport.StopSpacing * 0.8, "stops: a big ship at rest there is kept clear of by its size");
-                    Check(PlanPanel.ConfirmLines(sPath, "X").Exists(l => l.Text.StartsWith("Another ship stops there")), "stops: the confirmation says the stop was moved");
+                    Check(PlanPanel.InfoRows(sPath, null).Exists(r => r.Label == "Moved" && r.Value.StartsWith("another ship stops there")), "stops: the confirmation says the stop was moved");
                     RouteExport.Taken = null;
                 }
                 finally { RouteExport.Taken = sHad; }
@@ -648,7 +651,10 @@ internal static class Program
                 double lowest = double.MaxValue; V3 pa = ship;
                 foreach (var q in cr.Points) { lowest = Math.Min(lowest, V3.SegmentDistance(pa, q.Pos, phobos.Pos, out _)); pa = q.Pos; }
                 Check(lowest > DetourPlanner.Top(phobos) + 1000, "by Phobos: the points sent to the PB stay clear of it (" + Km(lowest) + " from its centre)");
-                Check(cr.Points.Count <= RouteExport.CurvePoints * 2 + 4, "by Phobos: no flood of points (" + cr.Points.Count + ")");
+                Check(cr.Points.Count <= ct.Path.DetoursAhead + 2, "by Phobos: one point per turn, then the stop (" + cr.Points.Count + ")");
+                double flown = double.MaxValue;
+                foreach (var leg in ct.Path.Legs) for (double s0 = 0; s0 <= leg.Distance; s0 += 500) flown = Math.Min(flown, V3.Distance(leg.PointAt(s0), phobos.Pos));
+                Check(flown > DetourPlanner.Top(phobos), "by Phobos: the turns' curves stay clear of it too (" + Km(flown) + " from its centre)");
                 Check(cr.Points[0].Arrive <= V3.Distance(ship, cr.Points[0].Pos) * 0.25 + 1 || cr.Points[0].Arrive <= 100, "by Phobos: the first point isn't reached where the ship starts");
             }
             finally { phobos.Well = wWell; phobos.SurfaceG = wG; phobos.Falloff = wF; phobos.Hills = wH; }
@@ -803,6 +809,45 @@ internal static class Program
         File.Delete(f);
     }
 
+    /// <summary>The stop call: tied to what full thrust can do, not to how hard the ship slows this moment.</summary>
+    private static void StopCallSteady()
+    {
+        var brake = BurnGuide.Phase.Brake;
+        // 26.4 km/s, 4 000 km out, 120 m/s2 at full thrust: 2 904 km to stop, room to spare whatever the throttle is
+        double err = BurnGuide.StopError(brake, 4e6, 26400, 0, 120);
+        Check(err < 0, "stop error: full thrust stops in time, whatever the throttle does now (" + err.ToString("0") + " m)");
+        Check(BurnGuide.StopError(BurnGuide.Phase.Burn, 4e6, 26400, 0, 120) is double e0 && double.IsNaN(e0), "stop error: nothing said before braking while full thrust has room");
+        double over = BurnGuide.StopError(BurnGuide.Phase.Burn, 2e6, 26400, 0, 120);
+        Check(over > 0, "stop error: past the point even at full thrust is said before braking too");
+        var r = new StopReadout();
+        string t = null; bool bad = false;
+        Check(r.Update(0, brake, err, 4e6, out _) == null, "stop call: nothing said at the first reading");
+        for (int i = 1; i <= 4; i++) t = r.Update(i * 0.5, brake, err, 4e6, out bad);
+        Check(t == "stops in time" && !bad, "stop call: room to stop reads 'stops in time' (" + t + ")");
+        r.Reset();
+        for (int i = 0; i <= 4; i++) t = r.Update(i * 0.5, brake, 812345 + i, 1e6, out bad);
+        Check(t == "overshoot 810 km at full thrust" && bad, "stop call: overshoot at full thrust, rounded to two digits (" + t + ")");
+        Check(r.Update(2.2, brake, 900e3, 1e6, out _) == t, "stop call: the figure changes at most once a second");
+        Check(StopReadout.TwoDigits(1234567) == 1200000 && StopReadout.TwoDigits(96) == 96, "two significant digits");
+        Check(r.Update(3, brake, double.NaN, 1e6, out bad) == null && !bad, "stop call: nothing to say clears it");
+    }
+
+    /// <summary>The full map's Route Plan takes the map plugin's theme: a look-alike type is copied field by field.</summary>
+    private static void ThemeFromMap()
+    {
+        var other = new ForeignTheme { Name = "Tachi", Style = ForeignStyle.Tachi, Stars = 0.4f,
+            ApPanel = new ForeignColor { R = 1, G = 2, B = 3, A = 200 }, Accent = new ForeignColor { R = 250, G = 10, B = 20, A = 255 } };
+        var t = MapTheme.CopyOf(other);
+        Check(t != null && t.Name == "Tachi" && t.Style == ThemeStyle.Tachi && Near(t.Stars, 0.4, 1e-6), "map theme copied: name, style and numbers");
+        Check(t != null && t.ApPanel.R == 1 && t.ApPanel.G == 2 && t.ApPanel.B == 3 && t.ApPanel.A == 200 && t.Accent.R == 250, "map theme copied: panel and accent colours");
+        Check(MapTheme.CopyOf(null) == null && MapTheme.CopyOf(new object()) == null, "no map theme: the planner keeps its own");
+        Check(ReferenceEquals(MapTheme.CopyOf(MapTheme.Unn), MapTheme.Unn), "the planner's own theme is used as it is");
+    }
+
+    private enum ForeignStyle { Chart, Tachi }
+    private struct ForeignColor { public byte R, G, B, A; }
+    private sealed class ForeignTheme { public string Name; public ForeignStyle Style; public float Stars; public ForeignColor ApPanel, Accent; }
+
     /// <summary>Drives the route panel with a fake mouse: drag the thrust slider, click the COPY buttons.</summary>
     private static void PanelInput()
     {
@@ -816,7 +861,7 @@ internal static class Program
         PlanPanel.RouteHit Frame(float mx, float my, bool down, bool pressed, bool released)
         {
             ui.Input(c, mx, my, down, pressed, released);
-            return PlanPanel.RoutePanel(ui, 0, 0, 600, 1080, 20, t.Path, lim, 50000, 10, names, false, "Ctrl+M");
+            return PlanPanel.RoutePanel(ui, 0, 0, 600, 1080, 20, t.Path, lim, 50000, 10, "Ctrl+M");
         }
         Frame(-1, -1, false, false, false);
         var tr = c.Find("Burn", 0);   // the burn slider row label
@@ -838,15 +883,40 @@ internal static class Program
             Check(lim.BrakePct < 60 && Near(lim.ThrustPct, burnBefore, 1e-9), "the brake slider sets only the brake cap " + lim.BrakePct.ToString("0"));
         }
         Check(c.Find("SIGNATURE", 0).X < 0 && c.Find("THRUST", 0).X < 0, "no signature cap in the panel");
+        {
+            // the Cues row: OFF switches the manual cues off, MANUAL back on; the side already on does nothing
+            PlanPanel.RouteHit Cue(PlanPanel.CueRow st, string label)
+            {
+                ui.Input(c, -1, -1, false, false, false);
+                PlanPanel.RoutePanel(ui, 0, 0, 600, 1080, 20, t.Path, lim, 50000, 10, "Ctrl+M", st);
+                var at = c.Find(label, 0);
+                ui.Input(c, at.X + 4, at.Y + 6, true, true, false);
+                PlanPanel.RoutePanel(ui, 0, 0, 600, 1080, 20, t.Path, lim, 50000, 10, "Ctrl+M", st);
+                ui.Input(c, at.X + 4, at.Y + 6, false, false, true);
+                return PlanPanel.RoutePanel(ui, 0, 0, 600, 1080, 20, t.Path, lim, 50000, 10, "Ctrl+M", st);
+            }
+            Check(Cue(PlanPanel.CueRow.On, "OFF").ToggleCues, "Cues row: OFF switches the manual cues off");
+            Check(Cue(PlanPanel.CueRow.Off, "MANUAL").ToggleCues, "Cues row: MANUAL switches them back on");
+            Check(!Cue(PlanPanel.CueRow.On, "MANUAL").ToggleCues, "Cues row: MANUAL when already on changes nothing");
+            Check(!Cue(PlanPanel.CueRow.AutopilotFlying, "MANUAL (AP FLYING)").ToggleCues, "Cues row: says when the autopilot is flying, still on");
+        }
         Check(c.Find("COPY FOR " + "AUTOPILOT", 0).X < 0, "no autopilot copy in the panel");
         var gl = c.Find("COPY GPS LIST", 0);
         Frame(gl.X, gl.Y + 5, true, true, false);
         h = Frame(gl.X, gl.Y + 5, false, false, true);
         Check(h.CopyGps && !h.View && !h.Cancel, "clicking COPY GPS LIST asks for the GPS list");
-        var vt = c.Find("VIEW TEXT", 0);
+        var vt = c.Find("EDIT TEXT", 0);
         Frame(vt.X, vt.Y + 5, true, true, false);
         h = Frame(vt.X, vt.Y + 5, false, false, true);
-        Check(h.View && !h.CopyGps && !h.Cancel, "clicking VIEW TEXT opens the text");
+        Check(h.View && !h.CopyGps && !h.Cancel, "clicking EDIT TEXT opens the text");
+        var cr = c.Find("CANCEL ROUTE", 0);
+        Frame(cr.X, cr.Y + 5, true, true, false);
+        h = Frame(cr.X, cr.Y + 5, false, false, true);
+        Check(h.ClearRoute && !h.Cancel && !h.CopyGps, "clicking CANCEL ROUTE asks to drop the route");
+        var cl = c.Find("CLOSE", 0);
+        Frame(cl.X, cl.Y + 5, true, true, false);
+        h = Frame(cl.X, cl.Y + 5, false, false, true);
+        Check(h.Cancel && !h.ClearRoute, "clicking CLOSE only puts the panel away");
     }
 
     /// <summary>Stations are only the station GPS points a player has.</summary>
@@ -896,7 +966,7 @@ internal static class Program
         {
             ui.Input(c, float.NaN, float.NaN, false, false, false);
             ui.Pad(move, aDown);
-            return PlanPanel.RoutePanel(ui, 0, 0, 600, 1080, 20, t.Path, lim, 50000, 10, names, false, "Ctrl+M");
+            return PlanPanel.RoutePanel(ui, 0, 0, 600, 1080, 20, t.Path, lim, 50000, 10, "Ctrl+M");
         }
         // A held as the panel opens (the A that opened it): letting go presses nothing
         var h = Frame(PanelUi.PadDir.None, true);
@@ -1098,20 +1168,125 @@ internal static class Program
     }
 
     /// <summary>The ship's label in the small pinned map: drawn every frame, in the same spot while the speed digits change.</summary>
+    private static double LastExit(RoutePlan l)
+    {
+        double d = 0; for (int i = 1; i <= l.Turns[l.Turns.Count - 1].ExitIndex; i++) d += V3.Distance(l.Curve[i - 1], l.Curve[i]);
+        return d;
+    }
+
+    private static void LegLimits()
+    {
+        // the map is shown where the route crosses a sector border (a Nexus transfer)
+        {
+            var earth = SystemData.FindWorld("Earth").Pos; var mars = SystemData.FindWorld("Mars").Pos;
+            var bp = RoutePath.Make("Mars", earth + new V3(0, 300e3, 0), mars + new V3(0, 200e3, 0), V3.Zero, 10, 50000, new List<Waypoint>(), 0);
+            var h = RouteHandoff.Build(bp, bp.Start, 1L);
+            var borders = new List<object[]>();
+            foreach (object[] q in (object[])h[4]) if ((int)q[4] == RouteHandoff.Border) borders.Add(q);
+            int crossings = 0; foreach (var l in bp.Legs) crossings += l.Crossings.Count;
+            Check(crossings >= 2 && borders.Count == crossings && (string)borders[0][3] == "Border DX4 > DX1" && (string)borders[borders.Count - 1][3] == "Border DX1 > DX2"
+                  && (int)((object[])((object[])h[4])[((object[])h[4]).Length - 1])[4] == RouteHandoff.Stop,
+                "hand-off: each sector border on the way is a labelled point (" + string.Join(", ", borders.ConvertAll(q => (string)q[3])) + "), the stop still last");
+            // the same route copied to the autopilot block and flown: its list's hand-off shows the same borders
+            var bfl = FlightList.Parse(RoutePrint.GpsList(bp));
+            var fh = RouteHandoff.Build(bfl.Points, 0, bp.Start, 1L);
+            var fb = new List<string>();
+            foreach (object[] q in (object[])fh[4]) if ((int)q[4] == RouteHandoff.Border) fb.Add((string)q[3]);
+            Check(bfl.Error == null && fb.Count == borders.Count && fb[0] == "Border DX4 > DX1" && fb[fb.Count - 1] == "Border DX1 > DX2",
+                "autopilot-list hand-off: the sector borders are labelled points too (" + string.Join(", ", fb) + ")");
+        }
+
+        var O = new V3(5e6, 0, 0);
+        var b = O + new V3(3000e3, 0, 0);
+        var wps = new List<Waypoint> { new Waypoint { Name = "W1", Pos = O + new V3(1000e3, 300e3, 0), User = true }, new Waypoint { Name = "W2", Pos = O + new V3(2000e3, 300e3, 0), User = true } };
+        double full = 10;
+        // the last leg at 30 % thrust and 800 m/s, the rest as the route says (100 %)
+        var t = new RouteTracker();
+        t.LegLimits["Dest"] = new LegLimit { ThrustPct = 30, BrakePct = 30, MaxSpeed = 800 };
+        var caps = t.LegCapsFor(full, 1, 1, 50000, 50000);
+        var plain = RoutePath.Make("Dest", O, b, V3.Zero, full, 50000, wps, 0);
+        var own = RoutePath.Make("Dest", O, b, V3.Zero, full, 50000, wps, 0, RoutePlan.DefaultClearance, full, false, null, caps);
+        var last = own.Legs[own.Legs.Count - 1];
+        Check(own.Legs.Count == 3 && Math.Abs(last.MaxAccel - 3) < 1e-9 && Math.Abs(last.BrakeUsed - 3) < 1e-9 && last.PeakSpeed <= 800.5
+              && Math.Abs(own.Legs[0].MaxAccel - full) < 1e-9 && own.Legs[1].PeakSpeed > 800 && own.Eta > plain.Eta,
+            "legs: the last leg flies at its own 30 % and 800 m/s, the others at the route's (peak " + last.PeakSpeed.ToString("0") + " m/s, ETA " + Fmt.Time(plain.Eta) + " to " + Fmt.Time(own.Eta) + ")");
+        Check(own.Legs[1].EndSpeed <= RouteCurve.TurnSpeed(wps[0].Pos, wps[1].Pos, b, 3, RouteExport.ArriveFor(wps[0].Pos, wps[1].Pos, b), 800) + 0.5,
+            "legs: the turn onto the slow leg is planned on its lower thrust and speed (" + own.Legs[1].EndSpeed.ToString("0") + " m/s)");
+        Check(RouteFuel.Litres(own, full, 1) < RouteFuel.Litres(plain, full, 1), "legs: a slower last leg burns less water");
+
+        // parabolic: one leg through the points, each stretch planned on its own limits
+        var pPlain = RoutePath.Make("Dest", O, b, V3.Zero, full, 50000, wps, 0, RoutePlan.DefaultClearance, full, true);
+        var pOwn = RoutePath.Make("Dest", O, b, V3.Zero, full, 50000, wps, 0, RoutePlan.DefaultClearance, full, true, null, caps);
+        var pl = pOwn.Legs[0];
+        Check(pOwn.Legs.Count == 1 && pl.SegCaps != null && Math.Abs(pl.CapsOf(2).Accel - 3) < 1e-9 && pl.Turns.Count == 2 && pl.Turns[1].Speed <= 800.5 && pl.Turns[0].Speed > 800
+              && pOwn.Eta > pPlain.Eta,
+            "legs, parabolic: the last stretch at its own limits, its turn no faster than 800 m/s (turns " + pl.Turns[0].Speed.ToString("0") + ", " + pl.Turns[1].Speed.ToString("0") + " m/s, ETA " + Fmt.Time(pPlain.Eta) + " to " + Fmt.Time(pOwn.Eta) + ")");
+        {
+            double top = 0, endT = pl.Eta;
+            // from the last turn's exit on: speed by the distance flown each step
+            double dt = endT / 2000, exit = LastExit(pl);
+            for (double tt = 0; tt < endT; tt += dt) { double s2 = pl.AlongAt(tt); if (s2 >= exit) top = Math.Max(top, (pl.AlongAt(tt + dt) - s2) / dt); }
+            Check(top <= 801, "legs, parabolic: the last stretch is flown no faster than its cap (" + top.ToString("0") + " m/s)");
+        }
+        // the same limits for every leg: the plain plan
+        var allSame = new RouteTracker(); foreach (var n in new[] { "W1", "W2", "Dest" }) allSame.LegLimits[n] = new LegLimit { ThrustPct = 50, BrakePct = 50 };
+        var half = RoutePath.Make("Dest", O, b, V3.Zero, full, 50000, wps, 0, RoutePlan.DefaultClearance, full, true, null, allSame.LegCapsFor(full, 1, 1, 50000, 50000));
+        var halfR = RoutePath.Make("Dest", O, b, V3.Zero, full * 0.5, 50000, wps, 0, RoutePlan.DefaultClearance, full * 0.5, true);
+        Check(half.Legs[0].SegCaps == null && Math.Abs(half.Eta - halfR.Eta) < 1, "legs, parabolic: every leg at 50 % is the route at 50 % (" + half.Eta.ToString("0") + " vs " + halfR.Eta.ToString("0") + " s, " + half.Legs[0].MaxAccel + " " + half.Legs[0].BrakeUsed + " " + half.Legs[0].MaxSpeed + " / " + halfR.Legs[0].MaxAccel + " " + halfR.Legs[0].BrakeUsed + " " + halfR.Legs[0].MaxSpeed + ")");
+
+        // the autopilot flying a parabolic route's list: the map gets the turn curves, through the route's own points
+        {
+            var gl = RoutePrint.GpsList(pPlain);
+            var pr = FlightList.Parse(gl);
+            var hh = RouteHandoff.Build(pr.Points, 0, O, 1L);
+            var ln = (double[])hh[3]; var pp = (object[])hh[4];
+            double n1 = double.MaxValue, n2 = double.MaxValue;
+            for (int k = 0; k < ln.Length; k += 3) { var q = new V3(ln[k], ln[k + 1], ln[k + 2]); n1 = Math.Min(n1, V3.Distance(q, wps[0].Pos)); n2 = Math.Min(n2, V3.Distance(q, wps[1].Pos)); }
+            var m1 = (object[])pp[0];
+            Check(pr.Points.Count == 3 && ln.Length / 3 > 20 && n1 < 20e3 && n2 < 20e3 && V3.Distance(new V3((double)m1[0], (double)m1[1], (double)m1[2]), wps[0].Pos) < 20e3,
+                "hand-off, autopilot list: a parabolic route is drawn as its turns, through the points (" + Km(n1) + ", " + Km(n2) + " off), not corner to corner");
+        }
+        // the flight list: cap, burn and brake on the point's line, read back as the leg's limits
+        Check(new LegLimit { MaxSpeed = 800.7, ThrustPct = 30, BrakePct = 45 }.Terms() == "cap 800 burn 30 brake 45" && new LegLimit().Terms() == "", "legs: written as cap, burn and brake");
+        var took = LegLimit.Take("stop cap 800 burn 30 wait 60 brake 45 face next", out string rest);
+        Check(took != null && took.MaxSpeed == 800 && took.ThrustPct == 30 && took.BrakePct == 45 && rest == "stop wait 60 face next" && LegLimit.Take("stop wait 60", out _) == null,
+            "legs: read back from a point's terms, the rest kept (" + rest + ")");
+        var fl = FlightList.Parse("top 5000\nGPS:1 through within 500 cap 800 burn 30% brake 45 W1:1:2:3:\nGPS:2 stop Dest:4:5:6:\n");
+        Check(fl.Error == null && fl.Points.Count == 2 && fl.Points[0].Terms == "cap 800 burn 30 brake 45" && fl.Points[0].Name == "W1", "flight list: burn and brake terms are read (" + fl.Points[0].Terms + ")");
+        var list = RoutePrint.GpsList(own, double.NaN, 1, 1, new Dictionary<string, string> { ["Dest"] = t.LegLimits["Dest"].Terms() });
+        Check(list.Contains(" cap 800 burn 30 brake 30 Dest:"), "flight list: the last leg's limits on the stop's line");
+    }
+
     private static void Curves()
     {
         var O = new V3(5e6, 0, 0);
         var a = O; var b = O + new V3(2000e3, 0, 0); var bend = O + new V3(1000e3, 300e3, 0);
 
-        // one bend point: a parabola through it
-        var cv = RouteCurve.Build(a, new[] { bend }, b);
+        // one bend point: straight to it, one turn burn through it, straight on
+        var cv = RouteCurve.Build(a, new[] { bend }, b, 10, 50000, out var cturns);
         double near = double.MaxValue; foreach (var q in cv) near = Math.Min(near, V3.Distance(q, bend));
-        Check(V3.Distance(cv[0], a) < 1 && V3.Distance(cv[cv.Count - 1], b) < 1 && near < 1, "curve: starts, ends and passes through the bend (" + near.ToString("0") + " m)");
+        Check(V3.Distance(cv[0], a) < 1 && V3.Distance(cv[cv.Count - 1], b) < 1 && near < 1 && cturns.Count == 1, "curve: starts, ends and passes through the bend (" + near.ToString("0") + " m)");
+        {
+            // the turn is one heading held at full thrust: from its entry at speed along the leg before, burning for its
+            // time along that heading ends at its exit at the same speed along the leg after, through the bend half way
+            var ct = cturns[0];
+            var pos = ct.Entry; var vel = ct.In * ct.Speed; var acc = ct.Heading * 10; V3 half = pos;
+            int steps = 2000; double dt = ct.BurnTime / steps;
+            for (int k = 0; k < steps; k++) { pos = pos + vel * dt + acc * (dt * dt / 2); vel = vel + acc * dt; if (k == steps / 2 - 1) half = pos; }
+            Check(V3.Distance(pos, ct.Exit) < 10 && (vel - ct.Out * ct.Speed).Length < 0.01 && V3.Distance(half, bend) < 10,
+                "turn burn: one heading at full thrust for " + ct.BurnTime.ToString("0") + " s takes the ship from the leg before onto the leg after through the bend ("
+                + V3.Distance(pos, ct.Exit).ToString("0") + " m off its exit, " + V3.Distance(half, bend).ToString("0") + " m off the bend)");
+            Check(ct.Heading.Dot(ct.In + ct.Out) < 1e-9 && Math.Abs(ct.SinHalf - Trajectory.SinHalfTurn(a, ct.Corner, b)) < 1e-6 && ct.Cut > 0 && V3.Distance(ct.Corner, bend) > ct.Cut * 0.99,
+                "turn burn: the heading is square to the speed (no speeding up or slowing), the corner just outside the bend (" + ct.Degrees.ToString("0.0") + " degrees, " + Km(ct.Cut) + " out)");
+            // the autopilot works out the same turn from the corner and its reach
+            double pb = RouteCurve.TurnSpeed(a, ct.Corner, b, 10, ct.Cut, 50000);
+            Check(Math.Abs(pb - ct.Speed) < ct.Speed * 0.01, "turn burn: the autopilot plans it at the same speed (" + pb.ToString("0") + " vs " + ct.Speed.ToString("0") + " m/s)");
+        }
 
-        // a detour close to the start (Sol's on the way, the ship a fifth of the way there): the curve goes through it
+        // a detour close to the start (Sol's on the way, the ship a fifth of the way there): the turn goes through it
         // without swinging out behind the start first, so it isn't held to a U-turn's crawl
         var far = O + new V3(18000e3, 0, 0); var side = O + new V3(3600e3, 900e3, 0);
-        var dc = RouteCurve.Build(a, new[] { side }, far);
+        var dc = RouteCurve.Build(a, new[] { side }, far, 107, 50000, out _);
         double back = 0; foreach (var q in dc) back = Math.Min(back, (q - a).Dot(new V3(1, 0, 0)));
         double nearSide = double.MaxValue; foreach (var q in dc) nearSide = Math.Min(nearSide, V3.Distance(q, side));
         var dp = RoutePlan.Make("D", a, far, V3.Zero, 107, 50000, RoutePlan.DefaultClearance, 0, new[] { side });
@@ -1121,16 +1296,17 @@ internal static class Program
         // a bent leg: longer than the chord, planned along the arc, no faster than its corner speed
         var r = RoutePlan.Make("B", a, b, V3.Zero, 10, 50000, RoutePlan.DefaultClearance, 0, new[] { bend });
         double arc = 0; for (int i = 1; i < r.Curve.Count; i++) arc += V3.Distance(r.Curve[i - 1], r.Curve[i]);
-        Check(r.Curved && Math.Abs(r.Distance - arc) < 1 && r.Distance > 2000e3 * 1.05, "curve: distance is the arc length (" + (r.Distance / 1000).ToString("0") + " km)");
-        double rPlain = RoutePlan.Make("B", a, a + new V3(r.Distance, 0, 0), V3.Zero, 10, 50000).Eta, rHeld = r.Distance / r.CornerSpeed + r.CornerSpeed / 10;
-        Check(!double.IsInfinity(r.CornerSpeed) && r.MaxSpeed == 50000 && r.Eta > rPlain + 1 && r.Eta <= rHeld + 1 && Math.Abs(r.BurnTime + r.CoastTime + r.BrakeTime - r.Eta) < 0.01,
-            "curve: slowed for the bend (" + r.CornerSpeed.ToString("0") + " m/s there), not held to it all the way (" + r.Eta.ToString("0") + " s; " + rPlain.ToString("0") + " straight, " + rHeld.ToString("0") + " held)");
+        Check(r.Curved && Math.Abs(r.Distance - arc) < 1 && r.Distance > 2000e3 * 1.02, "curve: distance is the path's length (" + (r.Distance / 1000).ToString("0") + " km)");
+        double rPlain = RoutePlan.Make("B", a, a + new V3(r.Distance, 0, 0), V3.Zero, 10, 50000).Eta;
+        Check(!double.IsInfinity(r.CornerSpeed) && r.MaxSpeed == 50000 && r.Eta > rPlain + 1 && r.Eta < rPlain * 1.1 && Math.Abs(r.BurnTime + r.CoastTime + r.BrakeTime - r.Eta) < 0.01,
+            "curve: slowed for the turn (" + r.CornerSpeed.ToString("0") + " m/s there), a little slower than a straight line as long (" + r.Eta.ToString("0") + " s; " + rPlain.ToString("0") + " straight)");
         // the water: a bent leg burns and brakes at every bend too, so more than its first burn and last brake; a straight one just those
         {
             var straight = RoutePlan.Make("B", a, b, V3.Zero, 10, 50000);
             Check(straight.FuelBurn == straight.BurnTime && straight.FuelBrake == straight.BrakeTime, "fuel: a straight leg burns for its burn and brake times");
-            Check(r.FuelBurn + r.FuelBrake > r.BurnTime + r.BrakeTime + 1 && r.FuelBurn + r.FuelBrake <= r.Eta + 0.01 && r.FuelBurn > 0 && r.FuelBrake > 0,
-                "fuel: a bent leg counts the slowing and speeding up at its bend (" + (r.FuelBurn + r.FuelBrake).ToString("0") + " s of thrust; " + (r.BurnTime + r.BrakeTime).ToString("0") + " s first burn and last brake)");
+            double turnBurn = 2 * r.CornerSpeed * r.Turns[0].SinHalf / 10;
+            Check(r.FuelBurn > turnBurn + 1 && r.FuelBurn + r.FuelBrake <= r.Eta + 0.01 && r.FuelBrake > 0,
+                "fuel: a bent leg counts its turn burn (" + turnBurn.ToString("0") + " s) as well as the burn and the brake (" + (r.FuelBurn + r.FuelBrake).ToString("0") + " s of thrust in " + r.Eta.ToString("0") + " s)");
             // range on the water in the tanks: 1000 L at 10 L/s and 20 m/s2 is 2000 m/s of speed in all: up to 1000 m/s and back down
             double rg = RouteFuel.Range(1000, 10, 20, 20, 20, 0, 50000);
             Check(Math.Abs(rg - 2 * 1000.0 * 1000 / (2 * 20)) < 1, "fuel range: burn to the speed the water allows, then brake (" + (rg / 1000).ToString("0") + " km)");
@@ -1166,17 +1342,37 @@ internal static class Program
         Check(RouteCurve.TurnSpeed(a, O + new V3(1e6, 0, 0), O + new V3(2e6, 0, 0), 10, 2000, 50000) == 50000 && RouteCurve.TurnSpeed(a, O + new V3(1e6, 0, 0), a, 10, 2000, 50000) < 250,
             "legs: no slowing for a straight-on point, nearly a stop to double back");
         Check(pa.Eta < fb.Eta, "legs: parabolic is quicker than stopping at each point (" + pa.Eta.ToString("0") + " s vs " + fb.Eta.ToString("0") + " s)");
-        Check(RouteExport.Parse(RouteExport.Build(pa, 5), out var ex) && ex.Points.Count > 10 && ex.Points.TrueForAll(q => q.Kind == "curve" || q.Equals(ex.Points[ex.Points.Count - 1])),
-            "legs: parabolic export is curve points, then the stop (" + ex.Points.Count + ")");
+        // flying it by hand: straight to the first turn's start at its speed, then TURN on one heading, then on
+        {
+            var t1 = pa.Final.Turns[0]; var t2 = pa.Final.Turns[1];
+            var st = BurnGuide.TurnStep(pa, a, V3.Zero, 10);
+            Check(st != null && st.HasTurn && !st.InTurn && st.TurnName == "W1" && st.After == "W2" && V3.Distance(st.Real.Target, t1.Entry) < 1
+                && Math.Abs(st.Real.EndSpeed - t1.Speed) < 0.01 && V3.Distance(st.From, a) < 1 && V3.Distance(st.To, t1.Corner) < 1,
+                "hand turn: from the start, fly straight to the first turn's start, arriving at its speed (" + st.Real.EndSpeed.ToString("0") + " m/s)");
+            var s1 = BurnGuide.TurnStep(pa, t1.Entry + t1.In * 1, t1.In * t1.Speed, 10);
+            Check(s1 != null && s1.InTurn && Math.Abs(s1.TurnLeft - t1.BurnTime) < 1 && Math.Abs(s1.TurnPct - 100) < 0.5 && BurnGuide.TurnNext(s1).StartsWith("TURN ") && BurnGuide.TurnNext(s1).EndsWith("then on to W2"),
+                "hand turn: at its start, TURN on the heading at full thrust for its whole burn (" + s1.TurnLeft.ToString("0") + " s, " + BurnGuide.TurnNext(s1) + ")");
+            var half = RouteCurve.Along(t1, 0.5); var vHalf = (t1.In + t1.Out) * (t1.Speed / 2);
+            var s2 = BurnGuide.TurnStep(pa, half, vHalf, 10);
+            Check(s2 != null && s2.InTurn && Math.Abs(s2.TurnLeft - t1.BurnTime / 2) < t1.BurnTime * 0.05, "hand turn: half way round, half the burn left (" + s2.TurnLeft.ToString("0") + " of " + t1.BurnTime.ToString("0") + " s)");
+            var s3 = BurnGuide.TurnStep(pa, t1.Exit + t1.Out * 1, t1.Out * t1.Speed, 10);
+            Check(s3 != null && !s3.InTurn && s3.TurnName == "W2" && V3.Distance(s3.From, t1.Exit) < 1 && V3.Distance(s3.To, t2.Corner) < 1, "hand turn: through it, on to the next turn");
+            var s4 = BurnGuide.TurnStep(pa, t2.Exit + t2.Out * 1, t2.Out * t2.Speed, 10);
+            Check(s4 != null && !s4.HasTurn && s4.Real.EndSpeed == 0 && V3.Distance(s4.To, BurnGuide.HandLeg(pa).Target) < 1, "hand turn: after the last turn, straight on to the stop (" + (s4 == null ? "none" : s4.HasTurn + " " + s4.Real.EndSpeed + " " + Km(V3.Distance(s4.To, b))) + ")");
+            Check(BurnGuide.TurnStep(fb, a, V3.Zero, 10) == null, "hand turn: a flip and burn route has none");
+        }
+        Check(RouteExport.Parse(RouteExport.Build(pa, 5), out var ex) && ex.Points.Count == 3 && ex.Points[0].Name == "W1" && ex.Points[1].Name == "W2" && ex.Points[0].Kind == "waypoint"
+            && Math.Abs(ex.Points[0].Arrive - pa.Final.Turns[0].Cut) < 1 && V3.Distance(ex.Points[0].Pos, pa.Final.Turns[0].Corner) < 1,
+            "legs: parabolic export is one point per turn (at its corner, reached within its cut), then the stop (" + ex.Points.Count + ")");
         bool beyond = false; var stop = ex.Points[ex.Points.Count - 1].Pos;
         for (int i = 0; i + 1 < ex.Points.Count; i++) if (V3.Distance(ex.Points[i].Pos, b) < V3.Distance(stop, b)) beyond = true;
-        Check(!beyond, "legs: no curve point lies beyond the stop");
+        Check(!beyond, "legs: no turn point lies beyond the stop");
 
         // a bent leg in flip and burn mode
         var bends = new Dictionary<string, V3> { ["Dest"] = bend };
         var bp = RoutePath.Make("Dest", a, b, V3.Zero, 10, 50000, null, 0, RoutePlan.DefaultClearance, 0, false, bends);
         Check(bp.Legs.Count == 1 && bp.Final.Curved, "bend: the dragged leg curves");
-        Check(RouteExport.Parse(RouteExport.Build(bp, 6), out ex) && ex.Points.Exists(q => q.Kind == "curve"), "bend: exported as curve points");
+        Check(RouteExport.Parse(RouteExport.Build(bp, 6), out ex) && ex.Points.Count == 2 && ex.Points[0].Name == "Bend to Dest", "bend: exported as one turn point");
         var past = RoutePath.Make("Dest", O + new V3(1500e3, 0, 0), b, V3.Zero, 10, 50000, null, 0, RoutePlan.DefaultClearance, 0, false, bends);
         Check(!past.Final.Curved, "bend: dropped once the ship is past it");
 
@@ -1246,6 +1442,8 @@ internal static class Program
         var navL = (nav ?? "").TrimEnd('\n').Split('\n');
         Check(navL.Length == 3 && navL[0].StartsWith("//") && navL[1] == "20000 true GPS:1 Gate A:1:2:3: 0.6" && navL[2] == "800 true GPS:2 Dock:10:20.5:-30: 0.6",
             "navos: a comment, then speed, stop, GPS and thrust per point; a cap lowers the speed; every point a stop");
+        string arc = RoutePrint.Journey("GPS:1 through 900 Arc to Dock:1:2:3:\nGPS:2 through 900 Arc to Dock:4:5:6:\nGPS:3 stop Dock:7:8:9:\n");
+        Check(arc.Contains("1 point.") && arc.Contains("2 arc points left out") && arc.TrimEnd('\n').EndsWith("50000 true GPS:1 Dock:7:8:9:"), "NAVOS: a curved leg's arc points are left out (" + arc + ")");
         Check(RoutePrint.Journey("top 500\nGPS:stop Dock:1:2:3:\n").TrimEnd('\n').EndsWith("500 true GPS:1 Dock:1:2:3:") && RoutePrint.Journey("fly there\n") == null && RoutePrint.Journey("top 5\n") == null,
             "navos: no thrust figure without a burn line; no steps from a list that can't be read or has no points");
         Check(RoutePrint.PlainGps("top 9\nGPS:1 through 80 within 200 Gate A:1:2:3:\nGPS:stop Dock:4:5:6:#FF00FF:\n") == "GPS:1 Gate A:1:2:3:\nGPS:2 Dock:4:5:6:\n",
@@ -1333,19 +1531,31 @@ internal static class Program
             Check(((object[])RouteHandoff.Build(pbRead.Points, 99, pbShip, 1)[4]).Length == 1 && RouteHandoff.Build(new System.Collections.Generic.List<FlightList.Point>(), 0, pbShip, 1) == null,
                 "block hand-off: a point past the end is the last one; an empty list hands nothing");
         }
+        // the route's start follows a ship that isn't under way on it
+        {
+            var ft = new RouteTracker { Avoid = false, FollowShip = true };
+            var farDest = new V3(5000e3, 0, 0);
+            ft.Update("Far", farDest, true, V3.Zero, V3.Zero, 10, 1000);
+            ft.Update("Far", farDest, true, new V3(0, 300, 0), V3.Zero, 10, 1000);
+            bool kept = ft.PlanFrom.Length < 1;
+            ft.Update("Far", farDest, true, new V3(0, 40e3, 0), new V3(0, 5, 0), 10, 1000);
+            bool moved = Math.Abs(ft.PlanFrom.Y - 40e3) < 1;
+            ft.Update("Far", farDest, true, new V3(50e3, 60e3, 0), new V3(500, 0, 0), 10, 1000);
+            Check(kept && moved && Math.Abs(ft.PlanFrom.Y - 40e3) < 1, "route start: follows the ship at rest (past 500 m), stays put once under way");
+        }
         // flying by hand: the MANUAL line and the heads-up before a turn
         {
             Check(Math.Abs(ManualGuide.TurnAngle(V3.Zero, new V3(100e3, 0, 0), new V3(100e3, 100e3, 0)) - 90) < 0.01, "manual: turn angle");
             Check(double.IsNaN(ManualGuide.TimeTo(V3.Zero, new V3(-500, 0, 0), new V3(100e3, 0, 0))), "manual: no time when moving away");
             string mt = ManualGuide.Text("Hygeia", 1, 3, "Waypoint 2", new V3(100e3, 0, 0), "Hygeia", new V3(100e3, 900e3, 0),
                 new V3(90e3, 0, 0), new V3(500, 0, 0), 910e3, 1800, "Waypoint 2", out string ms);
-            Check(mt.Contains("point 2 of 3") && ms.StartsWith("Turn 90") && ms.Contains("in 20 s"), "manual: turn heads-up 20 s out (" + ms + ")");
+            Check(mt.StartsWith("next Waypoint 2 (2 of 3)    ") && mt.Contains("    Hygeia ") && ms.StartsWith("Turn 90") && ms.Contains("in 20 s"), "manual: turn heads-up 20 s out (" + ms + ")");
             ManualGuide.Text("Hygeia", 1, 3, "Waypoint 2", new V3(100e3, 0, 0), "Hygeia", new V3(100e3, 900e3, 0),
                 new V3(0, 0, 0), new V3(500, 0, 0), 1000e3, 1800, "Waypoint 2", out ms);
             Check(ms.StartsWith("Flip and Burn's box: Waypoint 2"), "manual: no heads-up far out (" + ms + ")");
             ManualGuide.Text("Hygeia", 1, 3, "Waypoint 2", new V3(100e3, 0, 0), "Hygeia", new V3(100e3, 900e3, 0),
                 new V3(90e3, 0, 0), new V3(500, 0, 0), 910e3, 1800, "Somewhere", out ms);
-            Check(ms == "Pick \"Waypoint 2\" in N", "manual: asks for the pick when F&B points elsewhere");
+            Check(ms == "Pick \"Waypoint 2\" in N    then Hygeia", "manual: asks for the pick when F&B points elsewhere");
         }
         // burn guide: on the line, burn along it; off it, tilt back toward it; brake points back along it
         {
@@ -1366,16 +1576,15 @@ internal static class Program
             double pct = BurnGuide.ThrustPct(BurnGuide.Phase.Brake, 170.27, 170.27, 126900, 6305, 0);
             Check(Math.Abs(pct - 6305.0 * 6305 / (2 * 126900) / 170.27 * 100) < 0.5, "burn guide: the brake share stops the ship at the point (" + pct.ToString("0") + "%)");
         }
-        // the same route flown curved: the curve's shape is kept by a few through points, not by every point of it
+        // the same route flown parabolic: one through line per turn (each point of the route), then the stop
         t.Curved = true;
         t.Update("Dock: Alpha", dest, true, from, V3.Zero, 14.7, 50000);
         var cp = t.Path;
         RouteExport.Parse(RouteExport.Build(cp, 1, "load", 0.6, 0.8), out var cr);
-        int curvePts = cr.Points.FindAll(w => w.Kind == "curve").Count;
         string cg = RoutePrint.GpsList(cp, 125000, 0.6, 0.8);
         var cl = new List<string>(cg.Split((char)10)).FindAll(l => l.StartsWith("GPS:"));
-        Check(cp.Curved && curvePts > 10 && cl.Count >= 3 && cl.Count < curvePts / 2 && cl.Count <= 20 && cl[cl.Count - 1].Contains(" stop ") && cl.FindAll(l => l.Contains(" stop ")).Count == 1,
-            "print: a curved route keeps its shape in a few through points (" + cl.Count + " lines for " + curvePts + " curve points)");
+        Check(cp.Curved && cl.Count == cp.DetoursAhead + 1 && cr.Points.FindAll(w => w.Kind == "curve").Count == 0 && cl[cl.Count - 1].Contains(" stop ") && cl.FindAll(l => l.Contains(" stop ")).Count == 1,
+            "print: a parabolic route is one through line per turn, then the stop (" + cl.Count + " lines for " + cp.DetoursAhead + " points)");
         File.WriteAllText(Path.Combine(outDir, "example-plan-gps-curved.txt"), cg);
         var ch = RouteHandoff.Build(cp, from, 1);
         Check(((double[])ch[3]).Length / 3 > 20, "hand-off: a curved route hands its curve's points (" + ((double[])ch[3]).Length / 3 + ")");
@@ -1460,11 +1669,23 @@ internal static class Program
             ui.Input(c, 500, 640, false, false, false);
             var names = new List<string>(); foreach (var u in t2.UserPoints) names.Add(u.Name);
             float pw = Math.Min(list.X - 1080 * 0.044f, px * 32);
-            var hit = PlanPanel.RoutePanel(ui, list.X - 1080 * 0.022f - pw, list.Y, pw, 1080, px, t2.Path, lim, 50000, snap.MaxAccel, names, false, "Ctrl+M", 0.2);
+            var hit = PlanPanel.RoutePanel(ui, list.X - 1080 * 0.022f - pw, list.Y, pw, 1080, px, t2.Path, lim, 50000, snap.MaxAccel, "Ctrl+M", PlanPanel.CueRow.On, t2.LegLimits, snap);
+            var rows = PlanPanel.InfoRows(t2.Path, snap);
+            bool Row(string label, string start) => rows.Exists(r => r.Label == label && r.Value.StartsWith(start));
+            Check(rows.Exists(r => r.Label == "Water" && r.Value.Contains(":  40 % now → ")) && Row("Flip (leg 1)", "in ") && Row("Burn (leg 1)", "")
+                && Row("Borders", "DX") && Row("Stops", "") && rows.Exists(r => r.Label == "Stops" && r.Value.Contains("short of")) && Row("Via", "1 waypoint"),
+                "route info rows: water now → on arrival, flip, burn, borders, where it stops, your waypoint");
+            var tiles = PlanPanel.Tiles(t2.Path, snap);
+            Check(tiles.Count == 4 && tiles[0].Label == "DISTANCE" && tiles[1].Label == "ETA" && tiles[3].Label == "WATER LEFT" && tiles[3].Value.EndsWith(" %"), "route info tiles: distance, ETA, top speed, water left");
+            snap.WaterRate = 0;
+            Check(!PlanPanel.InfoRows(t2.Path, snap).Exists(r => r.Label == "Water") && PlanPanel.Tiles(t2.Path, snap)[3].Value == "--", "no water row when the drives' use isn't known");
+            snap.WaterRate = 55.8;
             Check(hit.Panel.Bottom <= 1080 && hit.Panel.X >= 0 && hit.Panel.Right < list.X, "route panel fits left of the list");
-            Check(!hit.CopyGps && !hit.View && !hit.Cancel && hit.Remove < 0 && !hit.Changed, "no clicks: nothing happens");
-            var lines = PlanPanel.ConfirmLines(t2.Path, "Ctrl+M");
-            Check(lines.Exists(l => l.Text.Contains("short of")) && lines.Exists(l => l.Text.Contains("1 waypoint")), "route lines say where it stops and count your waypoint");
+            Check(!hit.CopyGps && !hit.View && !hit.Cancel && !hit.Changed, "no clicks: nothing happens");
+            var mc = new MeasureCanvas(); var mui = new PanelUi(); mui.Input(mc, -1, -1, false, false, false);
+            PlanPanel.RoutePanel(mui, 0, 0, pw, 1080, px, t2.Path, lim, 50000, snap.MaxAccel, "Ctrl+M", PlanPanel.CueRow.On, t2.LegLimits, snap);
+            Check(mc.Find("DISTANCE", 0).X >= 0 && mc.Find("WAYPOINTS", 0).X < 0 && mc.Find("+ ADD WAYPOINT", 0).X < 0,
+                "the panel draws the route info tiles, and no waypoint list or ADD WAYPOINT");
             bmp.Save(Path.Combine(outDir, "route-plan" + sfx + ".png"), ImageFormat.Png);
         }
         // 4) the flight cues, Minimal and Active

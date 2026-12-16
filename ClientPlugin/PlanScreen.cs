@@ -8,14 +8,14 @@ using VRageMath;
 namespace SDX2_RoutePlanner;
 
 /// <summary>
-/// The route plan as text, in a window (VIEW TEXT on the Route Plan panel): the flight list, which can be edited
+/// The route plan as text, in a window (EDIT TEXT on the Route Plan panel): the flight list, which can be edited
 /// there. APPLY makes the edited list the planner's route (<see cref="SidePreview.ApplyText"/>), which a map plugin
-/// then draws; COPY puts exactly what is shown on the clipboard. Only the planner's own route changes: the plugin
-/// writes nothing to any block.
+/// then draws. The two copy buttons put what is shown on the clipboard, as the flight list for the Route Autopilot
+/// script or as NAVOS Journey steps. Only the planner's own route changes: the plugin writes nothing to any block.
 /// </summary>
 internal sealed class PlanScreen : MyGuiScreenBase
 {
-    private const float W = 0.74f, H = 0.86f;
+    private const float W = 0.96f, H = 0.86f;
     private static PlanScreen open;
     /// <summary>The text as the planner wrote it (what an edit is compared with), and as it is in the box.</summary>
     private string planned, shown;
@@ -75,17 +75,20 @@ internal sealed class PlanScreen : MyGuiScreenBase
         Controls.Add(box);
         FocusedControl = box;
 
-        float bx = -0.27f, step = 0.18f;
+        float bx = -0.37f, step = 0.185f;
         Controls.Add(new MyGuiControlButton(new Vector2(bx, bottom), text: new StringBuilder("Apply to route"),
             toolTip: "Makes the list as edited the planner's route. A map plugin then draws it. Nothing is written to any block.",
             originAlign: MyGuiDrawAlignEnum.HORISONTAL_CENTER_AND_VERTICAL_BOTTOM, onButtonClick: b => Apply()));
-        Controls.Add(new MyGuiControlButton(new Vector2(bx + step, bottom), text: new StringBuilder("Copy this text"),
-            toolTip: "Puts exactly the text shown on the clipboard.", originAlign: MyGuiDrawAlignEnum.HORISONTAL_CENTER_AND_VERTICAL_BOTTOM,
-            onButtonClick: b => Copy()));
-        Controls.Add(new MyGuiControlButton(new Vector2(bx + step * 2, bottom), text: new StringBuilder("Undo edits"),
+        Controls.Add(new MyGuiControlButton(new Vector2(bx + step, bottom), text: new StringBuilder("Copy for Autopilot"),
+            toolTip: "Puts the text shown on the clipboard as it is: the flight list the Route Autopilot script reads.",
+            originAlign: MyGuiDrawAlignEnum.HORISONTAL_CENTER_AND_VERTICAL_BOTTOM, onButtonClick: b => Copy(RoutePrint.Format.FlightList)));
+        Controls.Add(new MyGuiControlButton(new Vector2(bx + step * 2, bottom), text: new StringBuilder("Copy for NAVOS"),
+            toolTip: "Puts the text shown on the clipboard as NAVOS Journey steps: paste them between a Journey's Start and End lines.",
+            originAlign: MyGuiDrawAlignEnum.HORISONTAL_CENTER_AND_VERTICAL_BOTTOM, onButtonClick: b => Copy(RoutePrint.Format.Navos)));
+        Controls.Add(new MyGuiControlButton(new Vector2(bx + step * 3, bottom), text: new StringBuilder("Undo edits"),
             toolTip: "Back to the plan as the planner has it now.", originAlign: MyGuiDrawAlignEnum.HORISONTAL_CENTER_AND_VERTICAL_BOTTOM,
             onButtonClick: b => Revert()));
-        Controls.Add(new MyGuiControlButton(new Vector2(bx + step * 3, bottom), text: new StringBuilder("Close"),
+        Controls.Add(new MyGuiControlButton(new Vector2(bx + step * 4, bottom), text: new StringBuilder("Close"),
             originAlign: MyGuiDrawAlignEnum.HORISONTAL_CENTER_AND_VERTICAL_BOTTOM, onButtonClick: b => CloseScreen()));
         Controls.Add(new MyGuiControlLabel(new Vector2(0, bottom - 0.052f),
             text: note ?? "Speeds, reach and the planner's own points (detours, arcs) are written again from the plan. Nothing is written to any block.",
@@ -119,14 +122,13 @@ internal sealed class PlanScreen : MyGuiScreenBase
         RecreateControls(false);
     }
 
-    private void Copy()
+    private void Copy(RoutePrint.Format f)
     {
-        var f = Plugin.Settings.CopyFormat;
         string text = RoutePrint.As(Current(), f);
         try
         {
             MyClipboardHelper.SetClipboard(text);
-            note = "Copied: " + text.TrimEnd('\n').Split('\n').Length + " lines on the clipboard" + (f == RoutePrint.Format.Navos ? ", as NAVOS Journey steps." : f == RoutePrint.Format.Gps ? ", as GPS lines." : ".");
+            note = "Copied: " + text.TrimEnd('\n').Split('\n').Length + " lines on the clipboard" + (f == RoutePrint.Format.Navos ? ", as NAVOS Journey steps." : ", for the Route Autopilot script.");
         }
         catch (Exception e) { note = "Can't copy: " + e.Message; }
         box = null;

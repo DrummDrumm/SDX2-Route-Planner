@@ -49,7 +49,9 @@ internal static class UltraTextures
                 int row = (y + Pad) * Width * 4;
                 for (int i = Pad * 4; i < (Pad + Solid) * 4; i++) data[row + i] = a;
             }
-            string name = "SDX2Map_UltraLineP" + q;
+            // Names of this plugin's own (not SDX2Map_ ones): if SDX2 System Map has already made a texture of the
+            // same name and size, the game reads its type back, can't map the linear format and crashes the renderer.
+            string name = "SDX2Route_UltraLineP" + q;
             MyRenderProxy.CreateGeneratedTexture(name, Width, rows, MyGeneratedTextureType.RGBA_Linear, 1, data, false);
             return lines[q] = name;
         }
@@ -78,7 +80,7 @@ internal static class UltraTextures
                     int i = (y * n + x) * 4;
                     data[i] = data[i + 1] = data[i + 2] = data[i + 3] = a;
                 }
-            const string name = "SDX2Map_UltraDisc";
+            const string name = "SDX2Route_UltraDisc";
             MyRenderProxy.CreateGeneratedTexture(name, n, n, MyGeneratedTextureType.RGBA_Linear, 1, data, true);
             return disc = name;
         }

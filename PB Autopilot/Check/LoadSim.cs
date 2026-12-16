@@ -20,8 +20,9 @@ namespace PbCheck
     ///  - synced values the script changes. The game only sends a Sync value when it changes (Sync.SetValue compares):
     ///    a drive's ThrustOverride (one per drive), a gyro's override velocity (one Vector3 per gyro), and GyroOverride /
     ///    GyroPower when they flip on or off.
-    ///  - Custom Data writes (the [SDX2 Autopilot] status, about every 1.7 s while flying, only when it changed). The game
-    ///    sends the whole Custom Data text each time.
+    ///  - Custom Data writes. The game sends the whole Custom Data text each time. The script writes its Status section only
+    ///    when the state or the point being flown to changes, and (TurnLog=1 only, off by default) its turn log every
+    ///    18 flying runs (3 s), up to 100 lines. LOAD_TURNLOG=1 runs every ship with the turn log on.
     /// Each of those goes from the server to every client that has the ship loaded: the owner, and in the worst case all
     /// the other players in the sector.
     /// </summary>
@@ -30,6 +31,8 @@ namespace PbCheck
         const double Tick = 1.0 / 60.0;
         static readonly bool Quant = Environment.GetEnvironmentVariable("LOAD_RAW") != "1"; // LOAD_RAW=1: the old unrounded writes
         const int MsgOverhead = 16;
+        static readonly bool TurnLog = Environment.GetEnvironmentVariable("LOAD_TURNLOG") == "1";
+        const int LogLines = 100, LogEvery = 18;
         static readonly int RunTicks = int.Parse(Environment.GetEnvironmentVariable("SIM_RUN_TICKS") ?? "10"); // ticks between flying runs // rough bytes per synced-value message besides the value (entity id, property, framing): an estimate
 
         class Ship
@@ -46,6 +49,8 @@ namespace PbCheck
             public Vector3[] LastGyro;
             public MatrixD[] GyroLocal;
             public string LastStatus, Cd = "";
+            public readonly List<string> Log = new List<string>();
+            public int FlyRuns;
             public int RouteChars;
             public int Trips, Arrived;
         }
@@ -150,8 +155,8 @@ namespace PbCheck
             s.S = new Nav.Settings { TurnRate = 0.6 };
             s.Est = new Nav.VelocityEstimator();
             s.V = Vector3D.Zero; s.W = Vector3D.Zero;
-            // the [SDX2 Route] section the plugin wrote (one wp line per point, about 70 characters each)
-            s.RouteChars = 140 + 70 * route.Count;
+            // the Flight List tag, the paste note and the list the pilot pasted (one line per point, about 70 characters each)
+            s.RouteChars = 110 + 70 * route.Count;
             gyroFlagMsgs += 2 * s.Gyros; // GyroOverride on, GyroPower 1
         }
 
@@ -184,7 +189,7 @@ namespace PbCheck
             var vEst = s.Est.Update(s.P, phys, t);
             var cmd = Nav.Steer(s.P, vEst, Vector3D.Zero, s.Drive, s.Accel, s.BurnCap, s.BrakeCap, s.Route, s.Idx, 50000 * 0.98, s.S);
             s.Idx = cmd.Idx;
-            if (cmd.Arrived || t - s.TripStart > 3000) { WriteStatus(s, cmd, sb, true); EndTrip(s, t, rnd, cmd.Arrived); Echo(s, sb); return; }
+            if (cmd.Arrived || t - s.TripStart > 3000) { WriteStatus(s, cmd, sb, true); LogLine(s, cmd, sb, true); EndTrip(s, t, rnd, cmd.Arrived); Echo(s, sb); return; }
 
             // drives: one ThrustOverride per drive, sent when it changes
             float thr = (float)(MathHelper.Clamp(cmd.Throttle, 0, 1) * 100.0);
@@ -200,7 +205,8 @@ namespace PbCheck
                 if (Quant) val = new Vector3(-Nav.Rate(local.X), -Nav.Rate(local.Y), -Nav.Rate(local.Z));
                 if (val != s.LastGyro[g]) { gyroMsgs++; s.LastGyro[g] = val; }
             }
-            if (s.Runs % Math.Max(1, (100 + RunTicks / 2) / RunTicks) == 0) WriteStatus(s, cmd, sb, false); // about every 1.7 s
+            WriteStatus(s, cmd, sb, false); // written only when it changed
+            if (++s.FlyRuns % LogEvery == 0) LogLine(s, cmd, sb, false);
             Echo(s, sb);
 
             // 10 physics ticks to the next run: the gyros turn the ship toward the wanted rate, the drives push
@@ -224,22 +230,44 @@ namespace PbCheck
             }
         }
 
-        /// <summary>The script's WriteStatus: the same text, written only when it changed.</summary>
+        /// <summary>The script's WriteStatus: its four lines, written only when one of them changed.</summary>
         static void WriteStatus(Ship s, Nav.Cmd c, StringBuilder sb, bool final)
         {
-            bool flying = !final;
             sb.Clear();
-            sb.Append("[SDX2 Autopilot]").Append("\nstate=").Append(flying ? "flying" : "arrived").Append("\nack=").Append(123456789)
-              .Append("\ntarget=").Append("Tycho Station").Append("\nwp=").Append(s.Idx).Append('/').Append(s.Route.Count)
-              .Append("\ndist=").Append(flying ? Math.Round(c.Remaining / 100) * 100 : 0)
-              .Append("\nspeed=").Append(flying ? Math.Round(c.SpeedNow) : 0)
-              .Append("\neta=").Append(flying ? Math.Round(c.Eta) : 0)
-              .Append("\nmsg=").Append(flying ? "Flying to " + s.Route[Math.Min(s.Idx, s.Route.Count - 1)].Name : "Arrived").Append('\n');
+            sb.Append("[Autopilot Status]\nscript=Route Autopilot\nstate=").Append(final ? "arrived" : "flying")
+              .Append("\npoint=").Append(s.Idx + 1).Append("\npoints=").Append(s.Route.Count).Append('\n');
             var text = sb.ToString();
             if (text == s.LastStatus) return;
             s.LastStatus = text;
+            WriteCd(s, sb);
+        }
+
+        /// <summary>The script's turn log (TurnLog=1): a line every 3 s in flight and one on arrival, the last 100 kept,
+        /// the whole log written to Custom Data each time.</summary>
+        static void LogLine(Ship s, Nav.Cmd c, StringBuilder sb, bool final)
+        {
+            if (!TurnLog) return;
+            sb.Clear();
+            sb.Append("12:34:56 ");
+            if (final) sb.Append("arrived: Arrived at ").Append(s.Route[s.Route.Count - 1].Name);
+            else sb.Append("route pt=").Append(s.Idx + 1).Append(" v=").Append(c.SpeedNow.ToString("0")).Append(" face=+1.00 ask=")
+                   .Append(c.W.Length().ToString("0.00")).Append(" set=0.12 turn=0.0123 thr=").Append(c.Throttle.ToString("0.00"))
+                   .Append(" gyros=").Append(s.Gyros).Append('/').Append(s.Gyros).Append(" ov=").Append(s.Gyros)
+                   .Append(" seat=n rot=0.00 damp=off obs=0.412 acc=12.345 up=1.234 left=1.234 fast=L stuck=0 ms=0.04");
+            s.Log.Add(sb.ToString());
+            while (s.Log.Count > LogLines) s.Log.RemoveAt(0);
+            WriteCd(s, sb);
+        }
+
+        /// <summary>A Custom Data write: the game sends all of it (list, status and log), ASCII.</summary>
+        static void WriteCd(Ship s, StringBuilder sb)
+        {
+            sb.Clear();
+            sb.Append(' ', s.RouteChars).Append(s.LastStatus ?? "");
+            if (TurnLog) { sb.Append("[Autopilot Log]\n"); foreach (var l in s.Log) sb.Append(l).Append('\n'); }
+            s.Cd = sb.ToString();
             cdWrites++;
-            cdBytes += s.RouteChars + text.Length + 2; // the whole Custom Data goes (route section + status), ASCII
+            cdBytes += s.Cd.Length;
         }
 
         /// <summary>The script's Echo text (built every run).</summary>
@@ -271,6 +299,7 @@ namespace PbCheck
 
             Console.WriteLine();
             Console.WriteLine(Quant ? "(writes rounded as the script does: throttle to 1%, gyro rates to 0.01 rad/s)" : "(LOAD_RAW: unrounded writes, the script before rounding)");
+            Console.WriteLine(TurnLog ? "(LOAD_TURNLOG: every ship has the turn log on)" : "(turn log off, the default; LOAD_TURNLOG=1 turns it on)");
             Console.WriteLine(string.Format("=== {0} players, one sector, {1:0} min simulated ===", players, seconds / 60));
             Console.WriteLine(string.Format("Trips: {0} started, {1} arrived. Flying {2:0}% of the time on average, at most {3} ships at once.",
                 trips, arrived, flyingShare * 100, maxFlying));
@@ -285,7 +314,7 @@ namespace PbCheck
             Console.WriteLine("Synced from the server (sent only when a value changes):");
             Console.WriteLine(string.Format("  thrust override: {0:0.0}/s   gyro override vector: {1:0.0}/s   gyro on/off + power: {2:0.00}/s",
                 thrustMsgs / seconds, gyroMsgs / seconds, gyroFlagMsgs / seconds));
-            Console.WriteLine(string.Format("  Custom Data status writes: {0:0.00}/s, {1:0} bytes each on average",
+            Console.WriteLine(string.Format("  Custom Data writes: {0:0.00}/s, {1:0} bytes each on average",
                 cdPerSec, cdWrites > 0 ? (double)cdBytes / cdWrites : 0));
             double perFlying = runsFlying > 0 ? (thrustMsgs + gyroMsgs) / (runsFlying * RunTicks * Tick) : 0;
             Console.WriteLine(string.Format("  per flying ship: {0:0.0} value changes per second", perFlying));

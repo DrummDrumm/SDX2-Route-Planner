@@ -46,6 +46,28 @@ public sealed class RouteTracker
     private bool curved;
     /// <summary>Legs you bent (dragged their flip point): the point each curves through, by the leg's end name.</summary>
     public readonly Dictionary<string, V3> Bends = new Dictionary<string, V3>();
+    /// <summary>Legs with their own top speed, burn or brake (the route panel's leg row, or cap / burn / brake in the
+    /// flight list), by the name of the point the leg ends at.</summary>
+    public readonly Dictionary<string, LegLimit> LegLimits = new Dictionary<string, LegLimit>();
+
+    /// <summary>
+    /// The limits a leg is planned with: its own where it has them (thrust as a share of <paramref name="accel"/>, the
+    /// drives' whole acceleration; its own top speed may be above the route's <paramref name="cap"/>, but never above
+    /// Flip and Burn's <paramref name="fnbCap"/>), else null (the route's).
+    /// </summary>
+    public Func<string, LegCaps?> LegCapsFor(double accel, double accelScale, double brakeScale, double cap, double fnbCap)
+    {
+        if (LegLimits.Count == 0) return null;
+        return end =>
+        {
+            if (end == null || !LegLimits.TryGetValue(end, out var l) || l.Empty) return null;
+            double burn = l.ThrustPct > 0 ? Pct(l.ThrustPct) : accelScale, brake = l.BrakePct > 0 ? Pct(l.BrakePct) : brakeScale;
+            double top = cap > 0 ? cap : RoutePlan.DefaultMaxSpeed;
+            if (l.MaxSpeed > 0) top = fnbCap > 0 ? Math.Min(l.MaxSpeed, fnbCap) : l.MaxSpeed;
+            return new LegCaps(accel * burn, accel * brake, top);
+        };
+        static double Pct(double p) => Math.Max(RouteLimits.MinThrustPct, Math.Min(100, p)) / 100;
+    }
     /// <summary>Worlds (by name) whose detours you removed: the route isn't planned round them until the destination changes or R re-plans.</summary>
     public readonly HashSet<string> Skipped = new HashSet<string>();
 
@@ -89,7 +111,7 @@ public sealed class RouteTracker
     {
         lastSel = null;
         if (TargetName == null && Waypoints.Count == 0 && UserPoints.Count == 0) { Path = null; return; }
-        TargetName = null; Waypoints.Clear(); UserPoints.Clear(); Bends.Clear(); Skipped.Clear(); Next = 0; Path = null; Revision++;
+        TargetName = null; Waypoints.Clear(); UserPoints.Clear(); Bends.Clear(); LegLimits.Clear(); Skipped.Clear(); Next = 0; Path = null; Revision++;
     }
 
     /// <summary>
@@ -111,6 +133,7 @@ public sealed class RouteTracker
         internal readonly List<Waypoint> Waypoints = new List<Waypoint>();
         internal readonly List<(string Name, V3 Pos)> UserPoints = new List<(string, V3)>();
         internal readonly Dictionary<string, V3> Bends = new Dictionary<string, V3>();
+        internal readonly Dictionary<string, LegLimit> LegLimits = new Dictionary<string, LegLimit>();
         internal readonly HashSet<string> Skipped = new HashSet<string>();
     }
 
@@ -119,6 +142,7 @@ public sealed class RouteTracker
         var st = new State { TargetName = TargetName, Target = Target, Next = Next };
         st.Waypoints.AddRange(Waypoints); st.UserPoints.AddRange(UserPoints);
         foreach (var kv in Bends) st.Bends[kv.Key] = kv.Value;
+        foreach (var kv in LegLimits) st.LegLimits[kv.Key] = kv.Value.Clone();
         st.Skipped.UnionWith(Skipped);
         return st;
     }
@@ -131,6 +155,7 @@ public sealed class RouteTracker
         Waypoints.Clear(); Waypoints.AddRange(st.Waypoints);
         UserPoints.Clear(); UserPoints.AddRange(st.UserPoints);
         Bends.Clear(); foreach (var kv in st.Bends) Bends[kv.Key] = kv.Value;
+        LegLimits.Clear(); foreach (var kv in st.LegLimits) LegLimits[kv.Key] = kv.Value.Clone();
         Skipped.Clear(); Skipped.UnionWith(st.Skipped);
         Next = Math.Min(st.Next, Waypoints.Count);
         if (TargetName == null) Path = null;
@@ -203,6 +228,11 @@ public sealed class RouteTracker
     /// <summary>Grids and stations to keep out of (set by the plugin; used when the route is planned).</summary>
     public IList<SystemData.World> Obstacles;
 
+    /// <summary>The route's start follows the ship while it isn't under way on it (the plugin turns it on, and off while a block flies the list it was given).</summary>
+    public bool FollowShip;
+    /// <summary>Under this speed (m/s) on the first leg the ship counts as not under way; moved this far (m) from the start, the route is planned again.</summary>
+    public const double RestSpeed = 20, RestMove = 500;
+
     public void Replan(V3 ship)
     {
         if (TargetName == null) return;
@@ -254,15 +284,20 @@ public sealed class RouteTracker
             else
             {
                 TargetName = selectedName; Target = selectedPos;
-                UserPoints.Clear(); Bends.Clear(); Skipped.Clear();
+                UserPoints.Clear(); Bends.Clear(); LegLimits.Clear(); Skipped.Clear();
                 Replan(ship);
             }
         }
         if (TargetName == null) { Path = null; return; }
 
+        // not under way yet and the ship has moved since the route was planned (flown about, docked elsewhere):
+        // plan it again from where the ship is, so the first leg and the cues start here and not at the old place
+        if (FollowShip && Next == 0 && velocity.Length < RestSpeed && V3.Distance(ship, planFrom) > RestMove) Replan(ship);
+
         while (Next < Waypoints.Count && (V3.Distance(ship, Waypoints[Next].Pos) < ReachOf(Next) || Curved && GoneBy(Next, ship, velocity))) Next++;
         double cap = SpeedCap > 0 && (maxSpeed <= 0 || SpeedCap < maxSpeed) ? SpeedCap : maxSpeed;
-        Path = RoutePath.Make(TargetName, ship, Target, velocity, accel * AccelScale, cap, Waypoints, Next, Clearance, accel * BrakeScale, Curved, Bends);
+        Path = RoutePath.Make(TargetName, ship, Target, velocity, accel * AccelScale, cap, Waypoints, Next, Clearance, accel * BrakeScale, Curved, Bends,
+            LegCapsFor(accel, AccelScale, BrakeScale, cap, maxSpeed));
     }
 
     /// <summary>
@@ -273,7 +308,8 @@ public sealed class RouteTracker
     {
         if (TargetName == null || !hasShip) return null;
         double cap = speedCap > 0 && (maxSpeed <= 0 || speedCap < maxSpeed) ? speedCap : maxSpeed;
-        return RoutePath.Make(TargetName, lastShip, Target, velocity, accel * accelScale, cap, Waypoints, Next, Clearance, accel * brakeScale, Curved, Bends);
+        return RoutePath.Make(TargetName, lastShip, Target, velocity, accel * accelScale, cap, Waypoints, Next, Clearance, accel * brakeScale, Curved, Bends,
+            LegCapsFor(accel, accelScale, brakeScale, cap, maxSpeed));
     }
 
     /// <summary>

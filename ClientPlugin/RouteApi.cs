@@ -64,7 +64,8 @@ public static class RouteApi
     /// As <see cref="Plan"/>, without opening the N list or the Route Plan: for a pick made on a map that is up
     /// (set the destination, add or move a waypoint: read <see cref="Stops"/>, change the list, set it again).
     /// The route is planned and published for the map (<see cref="RouteHandoff"/>) before this returns. With title
-    /// null or empty no notice is shown (a drag sets the route every frame). Since version 2.
+    /// null or empty no notice is shown (a drag sets the route every frame). Called while the map plugin's full map
+    /// is in front, the Route Plan comes up on that map. Since version 2.
     /// </summary>
     public static bool Set(string title, Vector3D[] stops, string[] names, out string warning)
     {

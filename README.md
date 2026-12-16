@@ -50,7 +50,10 @@ own and your faction's bases, a gravity check along the route, and any asteroid 
 2. Pick a destination: an entry in the list, or a saved GPS point (**Send to route planner** on the terminal's GPS
    tab). A destination sent from the GPS tab is kept in the planner only; Flip and Burn's own pick and HUD marker
    stay as they are.
-3. Add waypoints in the Route Plan, and set the top speed and the thrust caps for the burn and the brake.
+3. Add waypoints on the System Map (Shift+right-click; drag to move them), and in the Route Plan set the top speed and the thrust caps for the burn and the brake. They
+   apply to the whole route, or, with the **Set for** row's `<` `>` arrows, to one leg (the stretch that ends at a
+   point): for example 30 % thrust and 800 m/s on the last leg into a station. A leg with its own settings is marked
+   "(own)"; **ROUTE'S** puts it back on the route's settings.
 4. Copy the plan as a GPS list (below).
 
 | Key (default) | What it does |
@@ -69,7 +72,7 @@ the panels, per-ship settings, and `RouteApi` for other plugins (type `SDX2_Rout
 
 The planner has no map. While a route is planned it publishes that route, about once a second, for the System Map
 to draw: the line from your ship through each point to the stop, and the points themselves (waypoints, detours, flip
-points, bend points, the stop). It is published inside the game process only, under the name `Protogen.SystemMap.Route`;
+points, bend points, sector border crossings labelled like "Border DX6 > DX1", the stop). It is published inside the game process only, under the name `Protogen.SystemMap.Route`;
 nothing is written to a file, a block or the network. The route is withdrawn when it is cleared, when the world is
 left, and while the planner is paused (admin mode, spectator).
 
@@ -80,7 +83,7 @@ only). A map uses it for picks made on the map:
 |---|---|
 | `Version` (3), `Ready` | The API's version; whether there is a ship to plan for |
 | `Plan(title, stops, names, out warning)` | Sets the route (last stop = destination, the others waypoints) and opens the N list with the Route Plan |
-| `Set(title, stops, names, out warning)` | The same without opening anything |
+| `Set(title, stops, names, out warning)` | The same without opening the N list. Called while the map plugin's full map is in front, the Route Plan comes up on that map |
 | `Stops(out stops, out names)` | The route's waypoints and destination as they are now |
 | `Clear()` | Clears the planner's route |
 | `NextWaypointName()` | The name for the next unnamed waypoint ("Waypoint n") |
@@ -94,10 +97,34 @@ server.
 
 ## Copying the plan
 
-The Route Plan has **COPY GPS LIST** and **VIEW TEXT** (a window showing the list, with its own copy button).
-Ctrl+Shift+M copies it too. Nothing is written anywhere but your clipboard.
+Under its settings, the Route Plan's route info shows four big figures (distance, ETA, top speed and the **water
+left** on arrival), the burn / coast / brake timeline, then one row per subject: where it goes and stops, the waypoints
+and detours and what they avoid, how it flies, burn / coast / brake times, the flip, acceleration, **water** (litres,
+now → on arrival, at the highest thrust the route uses), closing speed and drift, and the sector borders crossed.
+Warnings (overshoot, low water, gravity, a world in the way) are in the warning colour. On a short screen the last
+rows are left out. Closing the N list leaves the Route Plan up (hold the cursor key to click it); CLOSE, Esc or the
+plan key puts it away. **CANCEL ROUTE** drops the planned route (destination, waypoints, bends and leg
+settings); Flip and Burn's own pick and anything already copied to the autopilot block stay as they are.
 
-**Copy route as** (settings, Route tab) picks what goes on the clipboard:
+The Route Plan has **COPY GPS LIST** and **EDIT TEXT**. EDIT TEXT opens a window with the list, where you can
+change it and copy it with **Copy for Autopilot** (the flight list, for the Route Autopilot script) or **Copy for
+NAVOS** (Journey steps). Ctrl+Shift+M copies the plan too. Nothing is written anywhere but your clipboard.
+
+With the System Map plugin loaded, a destination picked on its full-screen map (Shift+click) brings the Route Plan
+up on the map itself; CLOSE puts it away until you pick another destination or open the map again. While it is
+away, a ROUTE PLAN button in its place brings it back (with no route yet, it says how to pick a destination). On the
+map, the panel and its button are drawn in the map's own theme, and follow it when you switch themes there.
+
+The Route Plan's **Cues** row turns the manual flight cues on (MANUAL) or off: the HUD line naming the next point
+and the destination, and the nose and burn markers. While the Route Autopilot flies the ship they wait until you
+take the controls.
+
+On a parabolic route (or a leg you bent) the cues fly it in stretches: straight to where the next turn starts,
+arriving at the turn's speed, then **TURN**: point the nose at the turn's mark and hold it there at the thrust shown
+while the burn counts down ("TURN 45 s, then on to ..."). The mark stays put for the whole turn, because a turn burn is
+one heading. Before the turn, NEXT TURN shows where the mark will be.
+
+**Copy route as** (settings, Route tab) picks what COPY GPS LIST and Ctrl+Shift+M put on the clipboard:
 
 - **Flight list** (the default): the planner's own list, with stop and through, speeds and thrust. The Route Autopilot
   script below flies it, and it reads well by hand.
@@ -108,7 +135,7 @@ Ctrl+Shift+M copies it too. Nothing is written anywhere but your clipboard.
   offset to the last point.
 - **GPS lines**: the points alone, one `GPS:name:x:y:z:` per line, for the GPS tab or any other script.
 
-The list in the VIEW TEXT window can be edited. **Apply to route** makes the edited list the planner's route, and
+The list in the EDIT TEXT window can be edited. **Apply to route** makes the edited list the planner's route, and
 the System Map then draws it:
 
 - add, delete or move GPS lines (a new last line is a new destination, any other new line a waypoint);
@@ -145,15 +172,19 @@ GPS:2 stop within 500 Dock  Alpha:10652.5:-808717.9:6439033.3:
 | `through N` | Pass the point at up to N m/s, already turning for the next point. No number: as fast as the turn allows |
 | `within N` | How close to the point counts as reached, metres |
 | `cap N` | On a point: no faster than N m/s on the way to it, from the point before. For slow zones |
+| `burn N` / `brake N` | On a point: the share of thrust, %, for speeding up / slowing down on the leg to it, in place of the route's |
 | `clear N` | A setting line: the most a turn may cut inside a through point, metres. Left out: the point's reach |
 | `wait N` | On a stop: stay there N seconds once at rest (`2m` works too), then fly on |
 | `face next` / `ahead` / `back` | On a stop: turn the nose toward the next point, the way it was travelling, or back the way it came, before flying on or handing back |
 
-The planner does not come up with `cap`, `clear`, `wait` or `face` itself: add them in the VIEW TEXT window (it keeps
+The planner does not come up with `cap`, `clear`, `wait` or `face` itself: add them in the EDIT TEXT window (it keeps
 them) or by hand afterwards (the route autopilot script reads them).
 
-A curved leg is listed as a few `through` points (named "Arc to ...") that keep its shape to within a tenth of the
-clearance kept above worlds. The list also explains its own terms in three comment lines, left out above.
+A parabolic route flies straight between its points and makes one turn burn at each: the drives hold one heading
+(the change of direction) at full thrust for a set time, which swings the velocity from the leg before onto the leg
+after at the same speed. The path through the turn is a parabola whose tip is the point. Each turn is one `through`
+point in the list, placed at the corner the straight lines meet at (just outside the point), with `within` set to
+how far the parabola cuts inside that corner, so the autopilot plans the same turn at the same speed. The list also explains its own terms in three comment lines, left out above.
 
 (The places in the example are made up.)
 
@@ -171,11 +202,25 @@ its own Custom Data by itself whenever it changes.
 
 - `stop` points are flown to and rested at; `through` points are passed without stopping, slowed only as far as the
   turn needs or to the speed you gave; points that bend the path under 25 degrees are flown as one curve.
-- `go` starts at the first point (or carries on after you took the controls), `go 3` starts at the third point,
-  `manual` hands the ship back. The script's header lists the rest.
+- Any movement or turn input in a seat lets go of the thrusters and gyros at once. Under 2 seconds it is a nudge: when
+  you let go, the autopilot takes the ship back and flies on. Held 2 seconds, or with the dampeners switched on, it
+  turns to manual and stays off, the route held (`TakeoverAfter` in its Config section changes the 2 seconds).
+- `go` starts at the first point (or carries on from where you are after you took the controls), `go 3` starts at
+  the third point, `manual` hands the ship back and ends the route. The script's header lists the rest.
+- `throttle` (a hotbar slot) is for flying the route yourself: you point the ship with the flight cues, and the script
+  sets the fusion drives' thrust override to the recommended burn. Pointed at the next point it burns at the list's
+  burn %, then drops to 0 at top speed or when it's time to flip. Pointed against your travel it brakes at the % that
+  stops you on the point. Pointed anywhere else it holds 0. A movement key, the dampeners, `manual` or `throttle` again
+  turns it off. `DriveGroup=<group name>` in the Config section limits the script to the drives in that block group.
 - The sections of its Custom Data are tagged with the block's own name: a block named `Nav` uses `[Nav Flight List]`,
   `[Nav Config]` and `[Nav Log]`. Rename the block and the script renames its tags to match. A list at the very
   top, above any tag, is read too.
+- The turn log is off by default. `TurnLog=1` in the Config section turns it on for a test flight. While it's on, the
+  script rewrites Custom Data every 3 s, and each write sends all of it (about 20 KB with a full log) to every player
+  near the ship. With it off, the script takes any log left in Custom Data out.
+- On its first run the script sets its Custom Data out with the Flight List tag at the top and a note under it
+  saying where to paste. Paste the list there (COPY GPS LIST with "Copy route as: Flight list", or Copy for
+  Autopilot in the EDIT TEXT window). A NAVOS Journey list pasted there is not flown; the script says so.
 - The script knows nothing about worlds, asteroids or other ships. The points are the route.
 - SDX2: script access needs a support ticket, and all your PBs together must stay under 0.5 ms per cycle.
 

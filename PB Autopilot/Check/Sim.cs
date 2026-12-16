@@ -24,7 +24,7 @@ namespace PbCheck
         /// <summary>Game ticks between PB runs: 10 is Update10 (the script). SIM_RUN_TICKS=60 tries once a second.</summary>
         static readonly int RunTicks = int.Parse(Environment.GetEnvironmentVariable("SIM_RUN_TICKS") ?? "10");
 
-        class Result { public double Waited, WaitFrom = -1; public Vector3D EndDrive; public double CoastTime; public bool Arrived; public int Kicks, Reversals, Toggles, Flips; public double OverTime, FlipTime, MaxFace = -1, CruiseSwing, Time, FinalDist, FinalSpeed, MaxSpeed, ClosestTo, SpeedAtClosest, MaxBurn, MaxBrake; public Vector3D End; }
+        class Result { public double Waited, WaitFrom = -1; public Vector3D EndDrive; public double CoastTime; public bool Arrived; public int Kicks, Reversals, Toggles, Flips; public double OverTime, FlipTime, MaxFace = -1, CruiseSwing, Time, FinalDist, FinalSpeed, MaxSpeed, ClosestTo, SpeedAtClosest, MaxBurn, MaxBrake, LastBurn, LastBrake, LastSpeed; public Vector3D End; }
 
         /// <summary>Seconds the pilot holds the controls once the flip to brake starts (0 = never); when it began.</summary>
         static double HandFor, handFrom = -1;
@@ -100,6 +100,12 @@ namespace PbCheck
                 {
                     if (Vector3D.Dot(drive, v) < 0) r.MaxBrake = Math.Max(r.MaxBrake, cmd.Throttle);
                     else r.MaxBurn = Math.Max(r.MaxBurn, cmd.Throttle);
+                }
+                if (cmd.Idx == route.Count - 1 && cmd.Over == 0)
+                {
+                    // on the last leg: the most of the thrust it used each way, and its top speed
+                    if (Vector3D.Dot(drive, v) < 0) r.LastBrake = Math.Max(r.LastBrake, cmd.Throttle); else r.LastBurn = Math.Max(r.LastBurn, cmd.Throttle);
+                    r.LastSpeed = Math.Max(r.LastSpeed, v.Length());
                 }
                 for (int k = 0; k < ticks; k++) // physics ticks between PB runs
                 {
@@ -253,6 +259,27 @@ namespace PbCheck
                 Check(pts[0].Kind == "waypoint" && pts[2].Kind == "curve", "list: a 60 degree bend is a corner, a point on the line is part of a curve");
                 var none2 = new List<Nav.Wp>(); double t2, b2, k2;
                 Check(!Nav.ReadList("top 100\n# nothing\n", none2, out t2, out b2, out k2), "list: no points, no route");
+                var withLog = "[Nav Flight List]\nGPS:A:1:2:3:\n\n[Nav Log]\n12:00:00 route pt=1\n12:00:03 route pt=1\n[Nav Status]\nscript=Route Autopilot\n";
+                Check(Program.Drop(withLog, "[Nav Log]") == "[Nav Flight List]\nGPS:A:1:2:3:\n\n[Nav Status]\nscript=Route Autopilot\n", "turn log off: the old log section is taken out, the rest kept as it was");
+                Check(Program.Drop(withLog.Replace("[Nav Log]", "[Other Log]"), "[Nav Log]") == null, "turn log off: another block's log section is left alone");
+                Check(Program.Drop("[Nav Flight List]\nGPS:A:1:2:3:\n[Nav Log]\n", "[Nav Log]") == "[Nav Flight List]\nGPS:A:1:2:3:\n", "turn log off: a log section at the end is taken out");
+                // a parabolic route's turn as the planner writes it: one through point at the corner, reached within the cut
+                // (78 km), so the turn burn's tip passes through the route's own point (1000 km, 300 km)
+                var tp = new List<Nav.Wp>(); double tt, tb, tk;
+                Check(Nav.ReadList("top 50000\nGPS:1 through within 78422 Bend:1000000:378422:0:\nGPS:Dock:2000000:0:0:\n", tp, out tt, out tb, out tk), "turn burn: the list reads");
+                var tbr = Fly(tp, Vector3D.Zero, new Vector3D(1, 0, 0), 10, 0.6, Vector3D.Zero, 4000, new Vector3D(1000000, 300000, 0));
+                Report("turn burn at a parabolic route's point", tbr);
+                Check(tbr.Arrived && tbr.FinalDist < 500 && tbr.ClosestTo < 78422 * 0.4 && tbr.SpeedAtClosest > 2500,
+                    "turn burn: flown through the point without stopping, well inside the 78 km the corner sits out (" + (tbr.ClosestTo / 1000).ToString("0.0") + " km off it at " + tbr.SpeedAtClosest.ToString("0") + " m/s), then to the stop");
+                // a leg of its own limits: the last leg at 30 % thrust and 800 m/s, the route at 100 %
+                var lp = new List<Nav.Wp>(); double lt, lb, lk;
+                Check(Nav.ReadList("top 50000\nburn 100\nbrake 100\nGPS:1 through within 2000 Turn:300000:60000:0:\nGPS:2 stop cap 800 burn 30% brake 30 Dock:600000:0:0:\n", lp, out lt, out lb, out lk)
+                    && lp[0].Burn == 0 && Math.Abs(lp[1].Burn - 0.3) < 1e-9 && Math.Abs(lp[1].Brake - 0.3) < 1e-9 && lp[1].Cap == 800 && lp[0].Speed == 800,
+                    "leg limits: burn and brake on the point's line are that leg's (" + lp[1].Burn + ", " + lp[1].Brake + "), the leg entered no faster than its cap");
+                var lr = Fly(lp, Vector3D.Zero, new Vector3D(1, 0, 0), 10, 0.6, Vector3D.Zero, 4000, lp[0].Pos);
+                Report("a last leg at 30 % and 800 m/s", lr);
+                Check(lr.Arrived && lr.FinalDist < 500 && lr.MaxBurn > 0.9 && lr.LastBurn <= 0.301 && lr.LastBrake <= 0.301 && lr.LastSpeed < 800 * 1.05,
+                    "leg limits: the first leg at full thrust (" + (lr.MaxBurn * 100).ToString("0") + " %), the last no more than 30 % each way (burn " + (lr.LastBurn * 100).ToString("0") + " %, brake " + (lr.LastBrake * 100).ToString("0") + " %) and about 800 m/s at most (" + lr.LastSpeed.ToString("0") + ")");
                 var fr = Fly(pts, Vector3D.Zero, new Vector3D(1, 0, 0), 10, 0.6, Vector3D.Zero, 9000, pts[0].Pos, 0.6, 0.8);
                 Report("flight list, watching the through point", fr);
                 Check(fr.Arrived && fr.FinalDist < 500, "list: flown to the end, stops within 500 m");

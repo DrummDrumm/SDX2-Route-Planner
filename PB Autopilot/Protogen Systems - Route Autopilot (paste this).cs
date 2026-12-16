@@ -13,7 +13,7 @@ if (name == tagName) return;
 tagName = name;
 ListHeader = "[" + name + ListEnd; ConfigHeader = "[" + name + ConfigEnd; LogHeader = "[" + name + LogEnd; StatusHeader = "[" + name + StatusEnd;
 var cd = Me.CustomData ?? "";
-if (cd.IndexOf('[') < 0) return;
+if (cd.IndexOf('[') < 0) { Layout(); return; }
 var sb = new StringBuilder(); bool changed = false;
 var lines = cd.Replace("\r\n", "\n").Split('\n');
 for (int i = 0; i < lines.Length; i++)
@@ -30,6 +30,33 @@ if (to != null && to != t) { changed = true; sb.Append(to); } else sb.Append(lin
 if (i < lines.Length - 1) sb.Append('\n');
 }
 if (changed) Me.CustomData = sb.ToString();
+Layout();
+}
+const string PasteNote = "# Paste the flight list under this line, then run this block with the argument: go";
+void Layout()
+{
+var list = new StringBuilder(); var rest = new StringBuilder();
+int sec = 0; // 0 the list (the top, or under its tag), 1 taken out, 2 another section
+foreach (var raw in (Me.CustomData ?? "").Replace("\r\n", "\n").Split('\n'))
+{
+string t = raw.Trim();
+if (t.StartsWith("[") && t.EndsWith("]"))
+{
+sec = t == ListHeader ? 0 : t == "[SDX2 Route]" || t == "[SDX2 Autopilot]" ? 1 : 2;
+if (sec == 2) rest.Append('\n').Append(t).Append('\n');
+continue;
+}
+if (t.Length == 0 || t == PasteNote) continue;
+if (sec == 0) list.Append(raw).Append('\n'); else if (sec == 2) rest.Append(raw).Append('\n');
+}
+string cd = ListHeader + "\n" + PasteNote + "\n" + list + rest;
+if (cd != Me.CustomData) Me.CustomData = cd;
+}
+string NoList(string cd)
+{
+return cd.IndexOf(" true GPS:") >= 0 || cd.IndexOf(" false GPS:") >= 0
+? "That is a NAVOS Journey list: copy the route with Copy for Autopilot instead"
+: "No flight list: paste one under " + ListHeader + " in Custom Data";
 }
 readonly List<IMyShipController> controllers = new List<IMyShipController>();
 readonly List<IMyGyro> gyros = new List<IMyGyro>();
@@ -46,11 +73,12 @@ int lastId, idx, runs;
 double time, routeMax = 50000, startedAt, thrustCap = 1, brakeCap = 1;
 const double DampenBelow = 50;
 int turnTicks; // runs in a row with turn input (a lone mouse jump, as when a menu opens, isn't a takeover)
-double handStart = -1, lastInput, takeoverAfter = 5, noDrv = -1;
+double handStart = -1, lastInput, takeoverAfter = 2, noDrv = -1;
 const double InputGap = 0.5; // s without input that still counts as one go (between key taps)
-const double QuietFor = 1.5; // after a takeover: s without input before it pauses and asks (the manoeuvre is done)
-bool handHeld; string handWhy = ""; // the input has become a takeover (held TakeoverAfter s, or dampeners on), and why
 bool flying;
+bool throttling; // hotbar throttle: the drives' thrust follows the recommended burn, the pilot steers
+float thrSet = -1; // the override last set by the throttle (0..1)
+string driveGroup = "";
 bool paused; // a route the pilot took over from: let go, but held until manual control is confirmed (or it resumes)
 string mode = "route"; // what Fly() does: route | prograde | retrograde | brake | approach | match
 Func<long, int, MyDetectedEntityInfo> wcFocus;
@@ -62,7 +90,7 @@ const double MatchFloor = 3500; // match: never nearer than this clear of the sh
 bool apKeeping; // match: matched and inside the band (drives resting)
 Nav.Cmd last;
 readonly List<string> turnLog = new List<string>();
-bool logOn = true;
+bool logOn;
 int logRuns;
 public Program()
 {
@@ -82,19 +110,23 @@ int.TryParse(s[0], out lastId);
 int.TryParse(s[2], out idx);
 if (s[1] == "1" && ReadRoute(Me.CustomData, false) && Blocks()) { flying = true; state = "flying"; msg = "Resumed"; startedAt = -10; }
 else if (s[1] == "2" && ReadRoute(Me.CustomData, false)) { paused = true; state = "manual"; msg = "Pilot took the controls"; }
+else if (s[1] == "3" && ReadRoute(Me.CustomData, false) && Blocks()) { throttling = true; state = "throttle"; msg = "Resumed: matching the recommended burn"; startedAt = -10; }
 }
-Runtime.UpdateFrequency = flying ? UpdateFrequency.Update10 : UpdateFrequency.Update100;
+Runtime.UpdateFrequency = flying || throttling ? UpdateFrequency.Update10 : UpdateFrequency.Update100;
 }
-public void Save() { Storage = lastId + "|" + (flying && mode == "route" ? "1" : paused ? "2" : "0") + "|" + idx; }
+public void Save() { Storage = lastId + "|" + (flying && mode == "route" ? "1" : paused ? "2" : throttling ? "3" : "0") + "|" + idx; }
 double statusAt = -10, echoAt = -10;
-string echoState, echoMsg;
+string echoState, echoMsg, echoText = "";
 public void Main(string arg, UpdateType source)
 {
 time += Runtime.TimeSinceLastRun.TotalSeconds;
 runs++;
 Tags(); // (a string compare unless the block was renamed)
 arg = (arg ?? "").Trim().ToLowerInvariant();
-if (arg == "manual") { if (flying || paused) Release("override", paused ? "Manual control confirmed" : "Manual control from the hotbar", false); }
+if (arg == "throttle") { if (throttling) Release("override", "Throttle off", false); else ThrottleOn(); }
+else if (arg.Length > 0 && throttling) Release("override", "Throttle off", false); // any other command takes over from it
+if (arg == "throttle") { } // done above
+else if (arg == "manual") { if (flying || paused) Release("override", paused ? "Manual control confirmed" : "Manual control from the hotbar", false); }
 else if (arg == "stop" || arg == "off") Release("stopped", "Stopped by command", false);
 else if (arg == "go" || arg == "engage" || arg.StartsWith("go "))
 {
@@ -119,13 +151,31 @@ if (flying && mode == "match") Release("override", "Match turned off from the ho
 else Approach("match", arg.Length > 6 ? Nav.D(arg.Substring(6).Trim()) : 0);
 }
 var cd = Me.CustomData;
-if (!ReferenceEquals(cd, lastCd) && cd != lastCd) { lastCd = cd; ReadSettings(cd); Orders(cd); }
+if (!ReferenceEquals(cd, lastCd) && cd != lastCd)
+{
+lastCd = cd; ReadSettings(cd); Orders(cd);
+if (!logOn)
+{
+turnLog.Clear();
+var cut = Drop(Me.CustomData, LogHeader);
+if (cut != null) { Me.CustomData = cut; lastCd = cut; }
+}
+}
 if (flying) Fly();
+else if (throttling) Throttle();
 if (time - statusAt >= 1.6 || lastStatus == null) { statusAt = time; WriteStatus(); }
-if (arg == "" && time - echoAt < 1 && state == echoState && msg == echoMsg) return;
+if (arg != "" || time - echoAt >= 2 || state != echoState || msg != echoMsg)
+{
 echoAt = time; echoState = state; echoMsg = msg;
-Echo("Protogen Systems - Route Autopilot\n" + state.ToUpperInvariant() + ((mode == "approach" || mode == "match") && flying ? " - " + apName : target != "" ? " - " + target : "") + "\n" + msg
+echoText = Readout();
+}
+Echo(echoText);
+}
+string Readout()
+{
+return ("Protogen Systems - Route Autopilot\n" + state.ToUpperInvariant() + ((mode == "approach" || mode == "match") && flying ? " - " + apName : target != "" ? " - " + target : "") + "\n" + msg
 + (flying && mode == "route" ? "\nPoint " + (idx + 1) + " of " + route.Count + "\n" + Nav.Km(last.Dist) + "  " + Nav.Speed(last.SpeedNow) : "")
++ (throttling ? "\nPoint " + (idx + 1) + " of " + route.Count + "\n" + Nav.Km(last.Dist) + "  " + Nav.Speed(last.SpeedNow) + "  thrust " + (Math.Max(0, thrSet) * 100).ToString("0") + "%" : "")
 + (flying && mode == "approach" ? "\n" + Nav.Km(last.Dist) + " to go  closing " + Nav.Speed(last.SpeedNow) : "")
 + (flying && mode == "match" ? "\nRange " + Nav.Km(last.Dist) + "  speed against it " + Nav.Speed(last.SpeedNow) : "")
 + (flying && mode != "route" && mode != "approach" && mode != "match" ? "\n" + Nav.Speed(last.SpeedNow) : "")
@@ -139,6 +189,7 @@ bool onRoute = flying && mode == "route";
 if (!ReadRoute(cd, true))
 {
 if (onRoute) msg = "The flight list can't be read: flying on with the old one";
+else if (ListText(cd).Length > 0) msg = NoList(cd);
 return;
 }
 if (onRoute) msg = "Flight list changed: flying it from its first point";
@@ -173,6 +224,7 @@ return true;
 void ReadSettings(string cd)
 {
 bool inside = false;
+logOn = false; // TurnLog=1 only while the line is there
 foreach (var raw in cd.Split('\n'))
 {
 var line = raw.Trim();
@@ -180,6 +232,7 @@ if (line.StartsWith("[")) { inside = line == ConfigHeader; continue; }
 int eq = line.IndexOf('=');
 if (!inside || eq < 1) continue;
 string k = line.Substring(0, eq).Trim(); double v = Nav.D(line.Substring(eq + 1).Trim());
+if (k == "DriveGroup") { driveGroup = line.Substring(eq + 1).Trim(); continue; }
 if (k == "TurnRate" && v > 0.05) settings.TurnRate = Math.Min(v, 3);
 else if (k == "BrakeMargin" && v > 0.2) settings.BrakeMargin = Math.Min(v, 0.95);
 else if (k == "MaxSpeed") settings.MaxSpeed = Math.Max(0, v);
@@ -198,6 +251,15 @@ GridTerminalSystem.GetBlocksOfType(tanks, b => b.IsSameConstructAs(Me) && b.IsFu
 GridTerminalSystem.GetBlocksOfType(controllers, b => b.IsSameConstructAs(Me) && b.IsFunctional && b.CanControlShip);
 GridTerminalSystem.GetBlocksOfType(gyros, b => b.IsSameConstructAs(Me) && b.IsFunctional);
 GridTerminalSystem.GetBlocksOfType(thrusters, b => b.IsSameConstructAs(Me) && b.IsFunctional);
+if (driveGroup.Length > 0)
+{
+var grp = GridTerminalSystem.GetBlockGroupWithName(driveGroup);
+if (grp == null) { msg = "No block group named " + driveGroup + " (DriveGroup)"; return false; }
+var inGroup = new List<IMyThrust>();
+grp.GetBlocksOfType(inGroup, b => b.IsSameConstructAs(Me) && b.IsFunctional);
+if (inGroup.Count == 0) { msg = "No working thrusters in the group " + driveGroup; return false; }
+thrusters.Clear(); thrusters.AddRange(inGroup);
+}
 if (controllers.Count == 0) { msg = "No cockpit or remote control"; return false; }
 if (gyros.Count == 0) { msg = "No gyros"; return false; }
 var sum = new Dictionary<Base6Directions.Direction, double>(); bool anyDrive = false;
@@ -231,7 +293,7 @@ return null;
 }
 void Engage()
 {
-if (route.Count == 0 && !ReadRoute(Me.CustomData, true)) { Release("error", "No flight list in Custom Data (GPS lines at the top or under " + ListHeader + ")", true); return; }
+if (route.Count == 0 && !ReadRoute(Me.CustomData, true)) { Release("error", NoList(Me.CustomData), true); return; }
 if (!Blocks()) { Release("error", msg, true); return; }
 var c = Controller();
 c.DampenersOverride = false; // dampeners on = the pilot taking over
@@ -331,32 +393,32 @@ else turnTicks = 0;
 bool damp = c.DampenersOverride && time - startedAt > 0.5 && mode != "prograde" && mode != "retrograde";
 if (input && mode != "route") { turnTicks = 0; Release("override", "Pilot took the controls", false); return; }
 if (damp && mode != "route") { Release("override", "Dampeners switched on: pilot has the controls", false); return; }
+if (damp || input && takeoverAfter <= 0) { turnTicks = 0; TakeOver(damp ? "Dampeners switched on: pilot has the controls" : "Pilot took the controls"); return; }
 if (input || damp || handStart >= 0) Pace(false);
 if (input || damp)
 {
 if (input || handStart < 0) lastInput = time;
 if (handStart < 0)
 {
-handStart = time; handHeld = false;
+handStart = time;
 foreach (var t in drives) t.ThrustOverridePercentage = 0f;
 foreach (var gy in gyros) { gy.Pitch = 0; gy.Yaw = 0; gy.Roll = 0; gy.GyroOverride = false; }
 msg = "Pilot flying: the autopilot takes back when you let go";
 Log("pilot input: let go", true);
 WriteStatus();
 }
-if (!handHeld && (damp || time - handStart >= takeoverAfter))
+if (time - handStart >= takeoverAfter)
 {
-handHeld = true; handWhy = damp ? "Dampeners switched on: pilot has the controls" : "Pilot took the controls";
-msg = "Pilot flying: the autopilot asks once you let go";
-Log("pilot input: taken over, asking once it stops", true);
-WriteStatus();
+handStart = -1; turnTicks = 0;
+Log("pilot input held " + takeoverAfter.ToString("0.#") + " s: manual", true);
+TakeOver("Pilot took the controls");
+return;
 }
 if (input) return;
 }
 if (handStart >= 0)
 {
-if (time - lastInput < (handHeld ? QuietFor : InputGap)) return; // between key taps or moves: still the pilot's
-if (handHeld) { handStart = -1; handHeld = false; turnTicks = 0; TakeOver(handWhy); return; }
+if (time - lastInput < InputGap) return; // between key taps or moves: still the pilot's
 Log("pilot input ended after " + (lastInput - handStart).ToString("0.0") + " s: autopilot back", true);
 handStart = -1;
 velocity.Reset();
@@ -533,10 +595,87 @@ Release("manual", why, false);
 paused = true;
 Save();
 }
+const double ThrottleCone = 0.966; // cos 15 degrees: the drives count as pointed within this
+void ThrottleOn()
+{
+if (route.Count == 0 && !ReadRoute(Me.CustomData, true)) { Release("error", NoList(Me.CustomData), false); return; }
+int keep = idx;
+if (flying || paused) Release("override", "", false);
+idx = keep;
+if (!Blocks()) { Release("error", msg, false); return; }
+Controller().DampenersOverride = false; // dampeners on would fight the burn (and switching them on ends it)
+throttling = true; state = "throttle"; startedAt = time; thrSet = -1;
+msg = "Matching the recommended burn: steer with the cues";
+velocity.Reset();
+Runtime.UpdateFrequency = UpdateFrequency.Update10;
+Log("throttle on at point " + (idx + 1) + " of " + route.Count, true);
+WriteStatus();
+}
+void SetThrust(double share)
+{
+float f = (float)Math.Max(0, Math.Min(1, share));
+if (Math.Abs(f - thrSet) < 0.005f) return; // unchanged: nothing sent
+thrSet = f;
+foreach (var t in drives) t.ThrustOverridePercentage = f;
+}
+void Throttle()
+{
+var c = Controller();
+if (c == null || drives.Count == 0) { Release("error", "Lost the cockpit or the drives", false); return; }
+if (time - startedAt > 0.5)
+{
+foreach (var sc in controllers)
+if (sc.IsUnderControl && sc.MoveIndicator.LengthSquared() > 0.01) { Release("override", "Pilot took the throttle", false); return; }
+if (c.DampenersOverride) { Release("override", "Dampeners switched on: throttle off", false); return; }
+}
+var p = c.CenterOfMass;
+var v = velocity.Update(p, c.GetShipVelocities().LinearVelocity, time);
+double mass = c.CalculateShipMass().PhysicalMass, thrust = 0;
+foreach (var t in drives) if (t.IsWorking) thrust += t.MaxEffectiveThrust;
+if (mass <= 0 || thrust <= 0) { SetThrust(0); msg = "No working drives"; return; }
+double aFull = thrust / mass;
+while (idx < route.Count - 1)
+{
+var w = route[idx];
+bool near = Vector3D.Distance(p, w.Pos) < Math.Max(w.Arrive, 1000);
+bool past = idx > 0 && Vector3D.Dot(p - w.Pos, w.Pos - route[idx - 1].Pos) > 0;
+if (!near && !past) break;
+idx++;
+}
+int j = idx;
+while (j < route.Count - 1 && route[j].Kind != "stop" && !(route[j].Speed > 0)) j++;
+var at = route[j];
+double end = at.Kind == "stop" || j == route.Count - 1 ? 0 : at.Speed;
+var to = at.Pos - p; double dist = to.Length();
+var u = dist > 1 ? to / dist : Vector3D.Zero;
+double closing = Vector3D.Dot(v, u), speed = v.Length();
+last.Dist = dist; last.SpeedNow = speed;
+if (j == route.Count - 1 && speed < DampenBelow && dist < 5000) { Release("arrived", "At " + at.Name + ": dampeners on", true); return; }
+var push = drives[0].WorldMatrix.Backward; // thrusters push the grid along their Backward
+double cap = settings.MaxSpeed > 0 ? Math.Min(settings.MaxSpeed, routeMax) : routeMax;
+double share; string m;
+if (speed > 1 && Vector3D.Dot(push, v) < -ThrottleCone * speed)
+{
+double need = dist > 1 && closing > end ? (closing * closing - end * end) / (2 * dist) : 0;
+share = need / aFull;
+m = share > 1 ? "Brake 100%: overshoots even at full thrust" : need <= 0 ? "Nothing to brake" : "Brake " + Math.Ceiling(share * 100).ToString("0") + "% stops you on " + at.Name;
+}
+else if (dist > 1 && Vector3D.Dot(push, Vector3D.Normalize(route[idx].Pos - p)) > ThrottleCone)
+{
+double turn = Math.PI / Math.Max(0.1, settings.Observed > 0 ? settings.Observed : 0.6) + 5;
+double stopAt = closing > end ? (closing * closing - end * end) / (2 * aFull * brakeCap) + Math.Max(0, closing) * turn : 0;
+if (stopAt >= dist) { share = 0; m = "Flip now: turn the drives against your travel"; }
+else if (closing >= cap * 0.98) { share = 0; m = "At top speed: coast"; }
+else { share = thrustCap; m = "Burn " + (thrustCap * 100).ToString("0") + "% toward " + at.Name; }
+}
+else { share = 0; m = "Point the drives at the marker"; }
+SetThrust(share);
+msg = m;
+}
 void Release(string newState, string why, bool dampeners)
 {
-bool was = flying || paused;
-flying = false; paused = false; handStart = -1; state = newState; msg = why; wasOver = false;
+bool was = flying || paused || throttling;
+flying = false; paused = false; throttling = false; thrSet = -1; handStart = -1; state = newState; msg = why; wasOver = false;
 foreach (var t in drives) t.ThrustOverridePercentage = 0f;
 foreach (var gy in gyros) { gy.Pitch = 0; gy.Yaw = 0; gy.Roll = 0; gy.GyroOverride = false; }
 if (dampeners && was) { var c = Controller(); if (c != null) c.DampenersOverride = true; }
@@ -555,6 +694,18 @@ if (st == statusWas) return;
 statusWas = st;
 Me.CustomData = Merge(Me.CustomData, StatusHeader + "\n" + st, StatusHeader);
 lastCd = Me.CustomData;
+}
+public static string Drop(string cd, string header) // public: the sim checks call it
+{
+if (cd.IndexOf(header) < 0) return null;
+var sb = new StringBuilder(); bool inside = false, found = false;
+foreach (var line in cd.Replace("\r\n", "\n").Split('\n'))
+{
+var t = line.Trim();
+if (t.StartsWith("[") && t.EndsWith("]")) { inside = t == header; found |= inside; if (inside) continue; }
+if (!inside) sb.Append(line).Append('\n');
+}
+return found ? sb.ToString().TrimEnd('\n') + "\n" : null;
 }
 static string Merge(string cd, string section, string header)
 {
@@ -673,7 +824,7 @@ return Math.Min(TurnRate, Math.Min(angle * 1.5, Math.Sqrt(TurnAccel * angle)));
 }
 public static float Throttle(double t) { return (float)(Math.Floor(MathHelper.Clamp(t, 0, 1) * 100 + 1e-6) / 100); }
 public static float Rate(double w) { return (float)(Math.Round(w * 100) / 100); }
-public struct Wp { public Vector3D Pos; public double Arrive, Speed, Cap, Clear, Wait; public string Kind, Name, Face; }
+public struct Wp { public Vector3D Pos; public double Arrive, Speed, Cap, Clear, Wait, Burn, Brake; public string Kind, Name, Face; }
 public const double FaceFor = 60;
 public const double FaceTol = 0.05;
 static Vector3D? FaceDir(List<Wp> route, int j)
@@ -766,13 +917,19 @@ if (i < t.Length && t[i].ToLowerInvariant() == "max") i++;
 else if (i < t.Length && t[i].Length > 0 && char.IsDigit(t[i][0])) { w.Speed = Math.Max(0, Num(t[i])); i++; }
 }
 bool timed = false;
-for (int n = 0; n < 4 && i + 1 < t.Length; n++)
+for (int n = 0; n < 6 && i + 1 < t.Length; n++)
 {
 string word = t[i].ToLowerInvariant(), val = t[i + 1].ToLowerInvariant();
 if (word == "within" && reach == 0) { reach = Num(t[i + 1]); i += 2; }
 else if (word == "wait" && !timed && val.Length > 0 && char.IsDigit(val[0])) { timed = true; w.Wait = Math.Max(0, Math.Min(3600, Time(val))); i += 2; }
 else if (word == "face" && w.Face == null && (val == "next" || val == "ahead" || val == "back")) { w.Face = val; i += 2; }
 else if (word == "cap" && w.Cap == 0 && t[i + 1].Length > 0 && char.IsDigit(t[i + 1][0])) { w.Cap = Math.Max(0, Num(t[i + 1])); i += 2; }
+else if ((word == "burn" && w.Burn == 0 || word == "brake" && w.Brake == 0) && val.Length > 0 && char.IsDigit(val[0]))
+{
+double share = Math.Min(1, Math.Max(0.01, Num(val) / 100));
+if (word == "burn") w.Burn = share; else w.Brake = share;
+i += 2;
+}
 else break;
 }
 if (w.Kind != "stop") { w.Wait = 0; w.Face = null; } // only a stop waits or faces
@@ -826,10 +983,11 @@ if (Corner(w))
 {
 var prev = Before(route, cmd.Idx, p);
 double sh = SinHalf(prev, w.Pos, route[cmd.Idx + 1].Pos), sp = cmd.SpeedNow;
-double vT = TurnSpeed(prev, w.Pos, route[cmd.Idx + 1].Pos, aPlan, Cut(w), cap);
+double aT = aFull * Math.Min(w.Burn > 0 ? w.Burn : burnCap, route[cmd.Idx + 1].Burn > 0 ? route[cmd.Idx + 1].Burn : burnCap);
+double vT = TurnSpeed(prev, w.Pos, route[cmd.Idx + 1].Pos, aT * s.BrakeMargin, Cut(w), cap);
 if (w.Speed > 0) vT = Math.Min(vT, w.Speed);
 sp = Math.Min(sp, vT * 1.2);
-lead = sp * sp * sh / aMax + sp * TurnLag(sh, s);
+lead = sp * sp * sh / aT + sp * TurnLag(sh, s);
 }
 if (w.Kind == "stop")
 {
@@ -859,6 +1017,9 @@ cmd.Dist = d;
 double stopDist = d; int k = cmd.Idx;
 while ((route[k].Kind == "pass" || route[k].Kind == "curve" || Corner(route[k])) && k < route.Count - 1) { stopDist += Vector3D.Distance(route[k].Pos, route[k + 1].Pos); k++; }
 var stopWp = route[k];
+if (wp.Burn > 0) burnCap = wp.Burn;
+for (int j = cmd.Idx; j <= k; j++) if (route[j].Brake > 0) brakeCap = j == cmd.Idx ? route[j].Brake : Math.Min(brakeCap, route[j].Brake);
+aMax = aFull * burnCap; aBrake = aFull * brakeCap; aPlan = aMax * s.BrakeMargin;
 double remaining = stopDist;
 for (int i = k; i < route.Count - 1; i++) remaining += Vector3D.Distance(route[i].Pos, route[i + 1].Pos);
 cmd.Remaining = remaining;

@@ -30,8 +30,8 @@ public static class RoutePrint
     public static double CurveSlack(RoutePath p) => Math.Max(2000, p.Clearance * 0.1);
 
     /// <summary>
-    /// The flight list (see the class summary). A curved leg gives only the points needed to keep its shape
-    /// (<see cref="CurveSlack"/>), each a "through" point. <paramref name="waterLitres"/>: NaN when not known.
+    /// The flight list (see the class summary). A parabolic route gives one "through" point per turn burn, at the turn's
+    /// corner, reached within its cut (an older list's "Arc to ..." curve points are still read). <paramref name="waterLitres"/>: NaN when not known.
     /// <paramref name="terms"/>: terms the pilot wrote for a point, by its name ("stop cap 800 wait 60 face next"),
     /// written back on its line; <paramref name="clear"/>: the pilot's clear line (NaN: none).
     /// </summary>
@@ -109,19 +109,26 @@ public static class RoutePrint
     /// lines go into whichever route the pilot picks). Speed is the list's top speed, or the point's cap when lower.
     /// Every point is a stop: NAVOS flies a point marked false at the line's speed for the whole leg and ends the
     /// journey unless it passes within 100 m, so the planner's turn speeds have no equal there. Waits, facings and
-    /// "within" are left out. Null when the list can't be read or has no points.
+    /// "within" are left out. The through points that only shape a curved leg ("Arc to ...") are left out too:
+    /// NAVOS flies straight legs, and a stop at each would be a flip and a brake every few hundred km.
+    /// Null when the list can't be read or has no points.
     /// </summary>
     public static string Journey(string flightList)
     {
         var r = FlightList.Parse(flightList);
         if (r.Error != null || r.Points.Count == 0) return null;
         double top = r.Top > 0 ? r.Top : 50000;
-        var sb = new StringBuilder();
-        sb.Append("// Route to ").Append(Name(r.Points[r.Points.Count - 1].Name)).Append(", ").Append(r.Points.Count)
-          .Append(r.Points.Count == 1 ? " point" : " points").Append(". Paste between a Journey's Start and End lines.\n");
+        var pts = new List<FlightList.Point>();
         for (int i = 0; i < r.Points.Count; i++)
+            if (i == r.Points.Count - 1 || !(r.Points[i].Through && r.Points[i].Name.StartsWith("Arc to "))) pts.Add(r.Points[i]);
+        int arcs = r.Points.Count - pts.Count;
+        var sb = new StringBuilder();
+        sb.Append("// Route to ").Append(Name(pts[pts.Count - 1].Name)).Append(", ").Append(pts.Count)
+          .Append(pts.Count == 1 ? " point" : " points").Append(". Paste between a Journey's Start and End lines.\n");
+        if (arcs > 0) sb.Append("// The curved leg is flown straight (").Append(arcs).Append(arcs == 1 ? " arc point" : " arc points").Append(" left out).\n");
+        for (int i = 0; i < pts.Count; i++)
         {
-            var w = r.Points[i];
+            var w = pts[i];
             double speed = top, cap = Cap(w.Terms);
             if (cap > 0 && cap < speed) speed = cap;
             sb.Append(Math.Floor(Math.Max(1, speed)).ToString("0", Inv)).Append(" true ");

@@ -47,11 +47,21 @@ public sealed class RoutePlan
 
     /// <summary>Points the leg curves through (none: a straight leg). See <see cref="RouteCurve"/>.</summary>
     public IList<V3> Through;
+    /// <summary>
+    /// A curved leg's own limits for each stretch: [k] for the stretch ending at <see cref="Through"/>[k], the last for the
+    /// stretch to <see cref="Target"/>. Null: <see cref="MaxAccel"/>, <see cref="BrakeAccel"/> and <see cref="MaxSpeed"/>
+    /// all the way.
+    /// </summary>
+    public IList<LegCaps> SegCaps;
+    /// <summary>The limits of stretch k (see <see cref="SegCaps"/>).</summary>
+    public LegCaps CapsOf(int k) => SegCaps != null && k >= 0 && k < SegCaps.Count ? SegCaps[k] : new LegCaps(MaxAccel, B, MaxSpeed);
+    /// <summary>The turn burn at each of <see cref="Through"/>, in order (empty on a straight leg).</summary>
+    public List<RouteCurve.Turn> Turns = new List<RouteCurve.Turn>();
     /// <summary>The curved leg as a polyline from Start to Target (null when straight); <see cref="Distance"/> is its length.</summary>
     public List<V3> Curve;
     private double[] cum;
     public bool Curved => Curve != null;
-    /// <summary>The fastest the bends let the ship fly this leg (infinite when straight).</summary>
+    /// <summary>The slowest turn burn of the leg (infinite when straight).</summary>
     public double CornerSpeed = double.PositiveInfinity;
     /// <summary>Speed to pass the leg's end at (flip and burn: slow only enough to turn there); 0 = stop.</summary>
     public double EndSpeed;
@@ -86,9 +96,16 @@ public sealed class RoutePlan
     public V3 FlipPoint => PointAt(FlipAt);
     public V3 CoastPoint => PointAt(CoastAt);
 
-    public static RoutePlan Make(string name, V3 start, V3 target, V3 velocity, double maxAccel, double maxSpeed = DefaultMaxSpeed, double clearance = DefaultClearance, double brakeAccel = 0, IList<V3> through = null, double endSpeed = 0)
+    public static RoutePlan Make(string name, V3 start, V3 target, V3 velocity, double maxAccel, double maxSpeed = DefaultMaxSpeed, double clearance = DefaultClearance, double brakeAccel = 0, IList<V3> through = null, double endSpeed = 0, IList<LegCaps> segCaps = null)
     {
         var p = new RoutePlan { TargetName = name, Start = start, Target = target, Velocity = velocity, MaxAccel = maxAccel, BrakeAccel = brakeAccel, MaxSpeed = maxSpeed > 0 ? maxSpeed : DefaultMaxSpeed, Clearance = clearance, Through = through, EndSpeed = endSpeed };
+        if (segCaps != null && through != null && segCaps.Count == through.Count + 1)
+        {
+            bool same = true;
+            for (int i = 1; i < segCaps.Count; i++) same &= segCaps[i].SameAs(segCaps[0]);
+            if (!same) p.SegCaps = segCaps;
+            else { p.MaxAccel = segCaps[0].Accel; p.BrakeAccel = segCaps[0].Brake; p.MaxSpeed = segCaps[0].Top > 0 ? segCaps[0].Top : p.MaxSpeed; }
+        }
         p.Solve();
         return p;
     }
@@ -98,10 +115,28 @@ public sealed class RoutePlan
         var d = Target - Start;
         Distance = d.Length;
         Dir = Distance > 1e-6 ? d / Distance : new V3(0, 0, 1);
-        Curve = null; CornerSpeed = double.PositiveInfinity;
+        Curve = null; CornerSpeed = double.PositiveInfinity; Turns = new List<RouteCurve.Turn>();
         if (Through != null && Through.Count > 0 && Distance > 1)
         {
-            Curve = RouteCurve.Build(Start, Through, Target);
+            // no turn planned faster than the ship could get up to over the whole leg
+            double rough = 0; var q = Start;
+            foreach (var t in Through) { rough += V3.Distance(q, t); q = t; }
+            rough += V3.Distance(q, Target);
+            double top = MaxAccel > 0.01 ? Math.Min(MaxSpeed, Math.Sqrt(MaxAccel * rough)) : MaxSpeed;
+            // legs with their own limits: each turn on the lower of the two legs it joins
+            double[] ta = null, tt = null;
+            if (SegCaps != null)
+            {
+                ta = new double[Through.Count]; tt = new double[Through.Count];
+                for (int i = 0; i < Through.Count; i++)
+                {
+                    var c0 = CapsOf(i); var c1 = CapsOf(i + 1);
+                    ta[i] = Math.Min(c0.Accel, c1.Accel);
+                    tt[i] = Math.Min(Math.Min(c0.Top, c1.Top), ta[i] > 0.01 ? Math.Sqrt(ta[i] * rough) : double.PositiveInfinity);
+                }
+            }
+            Curve = RouteCurve.Build(Start, Through, Target, MaxAccel, top, out Turns, 24, ta, tt);
+            foreach (var t in Turns) if (t.Lead > 1) CornerSpeed = Math.Min(CornerSpeed, t.Speed);
             cum = new double[Curve.Count];
             for (int i = 1; i < Curve.Count; i++) cum[i] = cum[i - 1] + V3.Distance(Curve[i - 1], Curve[i]);
             Distance = cum[cum.Length - 1];
@@ -125,7 +160,7 @@ public sealed class RoutePlan
     /// </summary>
     private void SolveBurn()
     {
-        vAt = tAt = vPk = null; lead = 0;
+        vAt = tAt = vPk = null; nodeAt = null; lead = 0; turnFuel = 0;
         if (Curve != null && MaxAccel > 0.01) LimitCorners();
         double a = MaxAccel, b = B, u = ClosingSpeed, dist = Distance;
         double w = Math.Max(0, Math.Min(EndSpeed, MaxSpeed));
@@ -188,68 +223,98 @@ public sealed class RoutePlan
             FlipAt = Math.Max(CoastAt, dist - brkD);
         }
         Eta = BurnTime + CoastTime + BrakeTime;
-        FuelBurn = BurnTime; FuelBrake = BrakeTime;
+        FuelBurn = BurnTime + turnFuel; FuelBrake = BrakeTime;
         if (vAt == null) return;
         // a curved leg: the time by the speed each bend allows, where that is longer than the plain burn. The burn and
         // the brake are the plain ones; the time held down for bends counts as coasting.
         lead = turnTime;
         double bent = tAt[tAt.Length - 1] + turnTime;
-        if (bent <= Eta) { vAt = tAt = vPk = null; return; }
+        if (bent <= Eta && SegCaps == null) { vAt = tAt = vPk = null; nodeAt = null; return; }
         Eta = bent;
         PeakSpeed = 0;
         for (int i = 1; i < vPk.Length; i++) PeakSpeed = Math.Max(PeakSpeed, vPk[i]);
         BurnTime = Math.Min(BurnTime, Eta); BrakeTime = Math.Min(BrakeTime, Eta - BurnTime);
         CoastTime = Eta - BurnTime - BrakeTime;
         // the water counts every speeding up and slowing down along the bends, not only the first burn and the last brake
-        FuelBurn = turnTime; FuelBrake = 0;
+        FuelBurn = turnTime + turnFuel; FuelBrake = 0;
         for (int i = 1; i < vPk.Length; i++) { FuelBurn += (vPk[i] - vAt[i - 1]) / MaxAccel; FuelBrake += (vPk[i] - vAt[i]) / B; }
     }
 
     /// <summary>
-    /// A curved leg's speed limit: the slowest bend the plain burn plan would take faster than it can turn
-    /// (<see cref="RouteCurve.CornerSpeed"/>). Like the autopilot, the plan slows only for the bend it's at: each point
-    /// of the curve gets the speed its bend allows, lowered to what the burn can reach from the point before and the
-    /// brake can shed before the point after, and the time is summed between them. (One tight bend beside the dock
-    /// used to hold the whole leg to its speed: 52 hours for a 34,000 km flight that takes 20 minutes.)
+    /// A curved leg's speeds: straight burns, coasts and brakes between the turns, and each turn flown at one steady
+    /// speed (its turn burn changes only the direction). The speed at each turn is what the turn allows
+    /// (<see cref="RouteCurve.Turn.Speed"/>), lowered to what the burn can reach from the node before and the brake can
+    /// shed before the node after; the time is summed between the nodes. The ship slows only for the turn it's at.
     /// </summary>
     private void LimitCorners()
     {
-        double a = MaxAccel, b = B, u = Math.Max(0, ClosingSpeed), L = Distance, lim = double.PositiveInfinity;
-        for (int i = 1; i + 1 < Curve.Count; i++)
+        double u = Math.Max(0, ClosingSpeed);
+        // the nodes: the start, each turn's start and end (a point flown straight on is one node), the end. seg[i]: the
+        // stretch (SegCaps index) the straight run ending at node i belongs to; -1 for a turn's end (the turn itself)
+        var at = new List<double> { 0 }; var vs = new List<double> { u }; var turning = new List<bool> { false }; var seg = new List<int> { -1 };
+        var design = new List<RouteCurve.Turn>(); var designAt = new List<int>();
+        for (int k = 0; k < Turns.Count; k++)
         {
-            double vc = RouteCurve.CornerSpeed(RouteCurve.Radius(Curve[i - 1], Curve[i], Curve[i + 1]), a);
-            double vPlan = Math.Min(Math.Sqrt(u * u + 2 * a * cum[i]), Math.Sqrt(EndSpeed * EndSpeed + 2 * b * (L - cum[i])));
-            if (vPlan > vc) lim = Math.Min(lim, vc);
+            var tn = Turns[k];
+            if (tn.Lead <= 1)
+            {
+                at.Add(cum[tn.EntryIndex]); turning.Add(false); seg.Add(k);
+                vs.Add(Math.Min(CapsOf(k).Top, CapsOf(k + 1).Top));
+                continue;
+            }
+            at.Add(cum[tn.EntryIndex]); vs.Add(tn.Speed); turning.Add(false); seg.Add(k);
+            at.Add(cum[tn.ExitIndex]); vs.Add(tn.Speed); turning.Add(true); seg.Add(-1);
+            design.Add(tn); designAt.Add(at.Count - 1);
         }
-        CornerSpeed = lim;
-        if (double.IsInfinity(lim)) return; // no bend binds: the plain burn plan
+        if (design.Count == 0 && SegCaps == null) return; // no turn, the same limits all the way: the plain burn plan
+        at.Add(Distance); vs.Add(Math.Max(0, Math.Min(EndSpeed, CapsOf(Turns.Count).Top))); turning.Add(false); seg.Add(Turns.Count);
 
-        int n = Curve.Count;
-        double top = Math.Max(MaxSpeed, u);
-        var v = new double[n];
-        v[0] = u; v[n - 1] = Math.Max(0, Math.Min(EndSpeed, MaxSpeed));
-        for (int i = 1; i + 1 < n; i++)
-            v[i] = Math.Min(top, Math.Max(1, RouteCurve.CornerSpeed(RouteCurve.Radius(Curve[i - 1], Curve[i], Curve[i + 1]), a)));
-        for (int i = 1; i < n; i++) v[i] = Math.Min(v[i], Math.Sqrt(v[i - 1] * v[i - 1] + 2 * a * (cum[i] - cum[i - 1])));
-        for (int i = n - 2; i >= 0; i--) v[i] = Math.Min(v[i], Math.Sqrt(v[i + 1] * v[i + 1] + 2 * b * (cum[i + 1] - cum[i])));
-        if (v[0] < u - 0.5) return; // already too fast for the first bend: the plain plan's overshoot
-        var t = new double[n]; var pk = new double[n];
+        int n = at.Count;
+        var A = new double[n]; var Bk = new double[n]; var top = new double[n];
         for (int i = 1; i < n; i++)
         {
-            double ds = cum[i] - cum[i - 1], v0 = v[i - 1], v1 = v[i];
-            double vp = Math.Min(top, Math.Sqrt((2 * a * b * ds + b * v0 * v0 + a * v1 * v1) / (a + b)));
+            if (turning[i]) continue;
+            var c = CapsOf(seg[i]);
+            A[i] = c.Accel > 0.01 ? c.Accel : MaxAccel; Bk[i] = c.Brake > 0.01 ? c.Brake : A[i]; top[i] = c.Top > 0 ? c.Top : MaxSpeed;
+            if (i == 1) top[i] = Math.Max(top[i], u);
+        }
+        var v = vs.ToArray();
+        for (int i = 1; i < n - 1; i++) v[i] = Math.Max(1, v[i]);
+        for (int i = 1; i < n; i++) v[i] = Math.Min(v[i], turning[i] ? v[i - 1] : Math.Sqrt(v[i - 1] * v[i - 1] + 2 * A[i] * (at[i] - at[i - 1])));
+        for (int i = n - 2; i >= 0; i--) v[i] = Math.Min(v[i], turning[i + 1] ? v[i + 1] : Math.Sqrt(v[i + 1] * v[i + 1] + 2 * Bk[i + 1] * (at[i + 1] - at[i])));
+        if (v[0] < u - 0.5) return; // already too fast for the first turn: the plain plan's overshoot
+        var t = new double[n]; var pk = new double[n];
+        int d = 0;
+        for (int i = 1; i < n; i++)
+        {
+            double ds = at[i] - at[i - 1], v0 = v[i - 1], v1 = v[i];
+            if (turning[i])
+            {
+                // the turn: one heading, the same speed in and out. The burn swings the velocity through the change
+                // of direction at a steady push, so it takes twice the lead over the speed (2v·sin(θ/2)/a at full
+                // thrust), whatever the length of the curve
+                var tn = design[d++];
+                pk[i] = v0;
+                t[i] = t[i - 1] + (v0 > 0.01 ? 2 * tn.Lead / v0 : 0);
+                turnFuel += 2 * v0 * tn.SinHalf / MaxAccel; // water goes with the change of velocity
+                continue;
+            }
+            double a = A[i], b = Bk[i];
+            double vp = Math.Min(top[i], Math.Sqrt((2 * a * b * ds + b * v0 * v0 + a * v1 * v1) / (a + b)));
             vp = Math.Max(vp, Math.Max(v0, v1));
             double rest = Math.Max(0, ds - (vp * vp - v0 * v0) / (2 * a) - (vp * vp - v1 * v1) / (2 * b));
             pk[i] = vp;
             t[i] = t[i - 1] + (vp - v0) / a + (vp - v1) / b + (vp > 0.01 ? rest / vp : 0);
         }
-        vAt = v; tAt = t; vPk = pk;
+        vAt = v; tAt = t; vPk = pk; nodeAt = at.ToArray(); turnAt = turning.ToArray(); segA = A; segB = Bk;
     }
 
-    // a curved leg held down by its bends: the speed at each point of the curve, the time to it, and the top speed
-    // between it and the point before; lead is the time spent turning round first
-    private double[] vAt, tAt, vPk;
-    private double lead;
+    // a curved leg: the speed at each node (the start, each turn's entry and exit, the end), the time to it, the top
+    // speed between it and the node before, and how far along the leg it is; lead is the time spent turning round
+    // first; turnFuel the seconds the turn burns take
+    private double[] vAt, tAt, vPk, nodeAt, segA, segB;
+    private bool[] turnAt;
+    private double lead, turnFuel;
 
     private double BentAlong(double time)
     {
@@ -259,13 +324,14 @@ public sealed class RoutePlan
         if (time >= tAt[n - 1]) return Distance;
         int i = 1;
         while (i < n - 1 && tAt[i] < time) i++;
-        double a = MaxAccel, b = B, v0 = vAt[i - 1], v1 = vAt[i], vp = vPk[i], ds = cum[i] - cum[i - 1];
+        double a = segA[i], b = segB[i], v0 = vAt[i - 1], v1 = vAt[i], vp = vPk[i], ds = nodeAt[i] - nodeAt[i - 1];
+        if (turnAt[i]) return nodeAt[i - 1] + ds * Math.Min(1, (time - tAt[i - 1]) / Math.Max(1e-9, tAt[i] - tAt[i - 1]));
         double x = time - tAt[i - 1], t1 = (vp - v0) / a, d1 = (vp * vp - v0 * v0) / (2 * a), d3 = (vp * vp - v1 * v1) / (2 * b);
         double dc = Math.Max(0, ds - d1 - d3), tc = vp > 0.01 ? dc / vp : 0, s;
         if (x <= t1) s = v0 * x + a * x * x / 2;
         else if (x <= t1 + tc) s = d1 + vp * (x - t1);
         else { x -= t1 + tc; s = d1 + dc + vp * x - b * x * x / 2; }
-        return cum[i - 1] + Math.Max(0, Math.Min(ds, s));
+        return nodeAt[i - 1] + Math.Max(0, Math.Min(ds, s));
     }
 
     /// <summary>Sector changes along the line, sampled every ~1/600 of its length (and at least every 25 km).</summary>

@@ -10,7 +10,7 @@ public static class MapHelp
             "1. Sit in a cockpit and press Ctrl+M (or N). Flip and Burn's list opens with the Route Plan beside it.\n" +
             "2. Pick a destination: an entry in the list, or one of your saved GPS points (Send to route planner on the terminal's GPS tab).\n" +
             "3. The Route Plan shows the route's figures: distance, ETA, top speed, water use, detours and sector borders.\n" +
-            "4. Choose COPY GPS LIST: the plan goes to the clipboard as a list of GPS points. VIEW TEXT shows it first.\n" +
+            "4. Choose COPY GPS LIST: the plan goes to the clipboard as a list of GPS points. EDIT TEXT shows it first.\n" +
             "This is a read-only planner: it flies nothing and writes to no block. It only runs in worlds with SDX2's Flip and Burn mod. Elsewhere only this window opens."),
 
         ("THE MAP",
@@ -23,28 +23,32 @@ public static class MapHelp
             "- A saved GPS point: select it on the terminal's GPS tab and click Send to route planner. " +
             "Such a destination is kept in the planner only: Flip and Burn's own pick and its HUD marker stay as they are.\n" +
             "- Stations: none are built in. A station is known and routed to only when its GPS point, named region.place.STN, is in your own GPS list.\n" +
-            "- Waypoints: + ADD WAYPOINT in the Route Plan, then pick the point; the route goes through them in order."),
+            "- Waypoints: add, drag and remove them on the System Map (Shift+right-click); the route goes through them in order."),
 
         ("THE ROUTE PLAN",
             "- Top speed, and thrust caps for the burn and for the brake. A lower brake cap starts the flip earlier.\n" +
+            "- Set for: < > picks what those three set, the whole route or one leg (the stretch ending at a point), e.g. a lower thrust on the last leg. A leg with its own settings shows (own); ROUTE'S puts it back on the route's. They go in the GPS list as cap, burn and brake on that point's line.\n" +
+            "- Cues: MANUAL shows the flight cues while you fly the route yourself (the line naming the next point, and the nose and burn markers); OFF hides them. While the Route Autopilot flies the ship they wait until you take the controls.\n" +
+            "- On a parabolic route the cues say TURN at each point: hold the nose on the turn's mark (it doesn't move) at the thrust shown until the countdown ends, then fly on straight.\n" +
             "- Detours round worlds, and Keep out of asteroid fields (Route tab), bend the route round what's in the way.\n" +
+            "- Route info: the big figures (distance, ETA, top speed, water left on arrival), the burn / coast / brake timeline, then where it goes and stops, how it flies, the burn, flip, water, closing speed and the sector borders it crosses.\n" +
             "- Offset: how far short of the destination the route stops.\n" +
-            "- COPY GPS LIST and VIEW TEXT: see Copying the plan. " +
-            "CLOSE puts the panel away until the list is opened again or the destination changes.\n" +
+            "- COPY GPS LIST and EDIT TEXT: see Copying the plan. " +
+            "CANCEL ROUTE drops the planned route (destination, waypoints, bends and leg settings); Flip and Burn's own pick and the autopilot block are left as they are. CLOSE puts the panel away until the list is opened again or the destination changes. Closing the N list leaves it up (hold the cursor key to click it); Esc or the plan key puts it away. On the System Map's full map, the ROUTE PLAN button brings it back.\n" +
             "- Esc closes the list and the Route Plan without opening the pause menu."),
 
         ("COPYING THE PLAN",
             "The planner can put the route on the clipboard as a flight list: plain text you could write by hand. It writes to no block; what you do with the list is up to you.\n" +
             "- COPY GPS LIST (Ctrl+Shift+M): comment lines with the figures, three settings (top = top speed in m/s; burn and brake = share of thrust in %), then one GPS line per point in flight order. Each GPS line pastes into the GPS tab.\n" +
             "- Each point's name starts with how to take it. stop: come to rest there. through 1850: pass it at up to 1850 m/s, already turning for the next point (no number: as fast as the turn allows). within 2000: how close, in metres, counts as reached.\n" +
-            "- A curved leg is listed as a few through points (Arc to ...) that keep its shape.\n" +
-            "- Terms you can add by hand: cap 800 on a point (no faster than 800 m/s on the way to it); a clear 500 line (the most a turn may cut inside a through point, in metres); on a stop, wait 60 (stay 60 seconds) and face next, face ahead or face back (where the nose points before it flies on).\n" +
-            "- VIEW TEXT shows the list in a window, where you can edit it. Apply to route makes the edited list the route (and a map plugin draws it): add, delete or move GPS lines, change top, burn and brake, delete a detour's line to go straight past. " +
-            "stop on a waypoint, cap, wait, face and clear are kept and written back. Each point's speed and reach, and the planner's own points (detours, arcs), are written again from the plan.\n" +
+            "- Parabolic routes fly straight between the points and make one turn burn at each: the drives hold one heading for a set time, which swings the ship's path round in a curve through the point. Each turn is one through point, listed at the corner the straight lines meet at, with within set to how far the curve cuts inside it.\n" +
+            "- Terms you can add by hand: cap 800 on a point (no faster than 800 m/s on the way to it); burn 40 and brake 60 on a point (that leg's share of thrust, %); a clear 500 line (the most a turn may cut inside a through point, in metres); on a stop, wait 60 (stay 60 seconds) and face next, face ahead or face back (where the nose points before it flies on).\n" +
+            "- EDIT TEXT shows the list in a window, where you can edit it and copy it for the Route Autopilot script or as NAVOS Journey steps. Apply to route makes the edited list the route (and a map plugin draws it): add, delete or move GPS lines, change top, burn and brake, delete a detour's line to go straight past. " +
+            "stop on a waypoint, cap, wait, face and clear are kept and written back. Each point's speed and reach, and the planner's own points (detours, turns), are written again from the plan.\n" +
             "- The text is the route from where your ship was when you copied. Move far and copy again. The planner does not look for asteroids: Flip and Burn's own warning is the one to watch."),
 
         ("WATER",
-            "- The Route Plan shows the water the route burns against what your tanks hold, and warns when it runs them low or dry.\n" +
+            "- The Route Plan's figures show the water like the System Map does: \"Water  now 64 % → 47 % @ Ceres, max 60 % thrust\", in the warning colour when the route leaves under 10 % (or runs the tanks dry).\n" +
             "- The GPS list text carries the route's water figure on its second line."),
 
         ("CONTROLLER",

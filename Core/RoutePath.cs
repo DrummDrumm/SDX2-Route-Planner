@@ -512,8 +512,11 @@ public sealed class RoutePath
 
     public static RoutePath Make(string name, V3 start, V3 target, V3 velocity, double maxAccel, double maxSpeed,
         IList<Waypoint> waypoints, int next, double clearance = RoutePlan.DefaultClearance, double brakeAccel = 0,
-        bool curved = false, IDictionary<string, V3> bends = null)
+        bool curved = false, IDictionary<string, V3> bends = null, Func<string, LegCaps?> legCaps = null)
     {
+        // each leg's limits: its own (by the name of the point it ends at), else the route's
+        var plain = new LegCaps(maxAccel, brakeAccel > 0.01 ? brakeAccel : maxAccel, maxSpeed > 0 ? maxSpeed : RoutePlan.DefaultMaxSpeed);
+        LegCaps Caps(string end) => legCaps?.Invoke(end) ?? plain;
         var p = new RoutePath { TargetName = name, Start = start, Target = target, Next = Math.Max(0, next), MaxAccel = maxAccel, MaxSpeed = maxSpeed, Clearance = clearance };
         if (waypoints != null) p.Waypoints.AddRange(waypoints);
         p.Next = Math.Min(p.Next, p.Waypoints.Count);
@@ -523,13 +526,18 @@ public sealed class RoutePath
         {
             var through = new List<V3>();
             for (int i = p.Next; i < p.Waypoints.Count; i++) through.Add(p.Waypoints[i].Pos);
+            var caps = new List<LegCaps>();
+            for (int i = p.Next; i < p.Waypoints.Count; i++) caps.Add(Caps(p.Waypoints[i].Name));
+            caps.Add(Caps(name));
             if (BendAhead(bends, name, from, target, out var bend))
             {
                 var chain = new List<V3> { from }; chain.AddRange(through); chain.Add(target);
-                through.Insert(RouteClick.InsertIndex(chain, bend), bend);
+                int at = RouteClick.InsertIndex(chain, bend);
+                through.Insert(at, bend);
+                caps.Insert(at, caps[at]); // a bend splits the leg it's on: both halves keep that leg's limits
             }
             p.Curved = true;
-            p.Legs.Add(RoutePlan.Make(name, from, target, v, maxAccel, maxSpeed, clearance, brakeAccel, through));
+            p.Legs.Add(RoutePlan.Make(name, from, target, v, maxAccel, maxSpeed, clearance, brakeAccel, through, 0, caps));
         }
         else
         {
@@ -538,14 +546,18 @@ public sealed class RoutePath
                 var to = p.Waypoints[i].Pos;
                 var after = i + 1 < p.Waypoints.Count ? p.Waypoints[i + 1].Pos : target;
                 bool bent = BendAhead(bends, p.Waypoints[i].Name, from, to, out var b);
-                // slow only enough to turn onto the next leg there (within the point's reach radius)
-                double turn = RouteCurve.TurnSpeed(bent ? b : from, to, after, maxAccel, RouteExport.ArriveFor(from, to, after), maxSpeed);
-                var leg = RoutePlan.Make(p.Waypoints[i].Name, from, to, v, maxAccel, maxSpeed, clearance, brakeAccel, bent ? new[] { b } : null, turn);
+                var c = Caps(p.Waypoints[i].Name);
+                var cn = Caps(i + 1 < p.Waypoints.Count ? p.Waypoints[i + 1].Name : name);
+                // slow only enough to turn onto the next leg there (within the point's reach radius), on the lower
+                // thrust and top speed of the two legs
+                double turn = RouteCurve.TurnSpeed(bent ? b : from, to, after, Math.Min(c.Accel, cn.Accel), RouteExport.ArriveFor(from, to, after), Math.Min(c.Top, cn.Top));
+                var leg = RoutePlan.Make(p.Waypoints[i].Name, from, to, v, c.Accel, c.Top, clearance, c.Brake, bent ? new[] { b } : null, turn);
                 p.Legs.Add(leg);
                 from = to;
                 v = (after - to).Normalized * leg.ExitSpeed;
             }
-            p.Legs.Add(RoutePlan.Make(name, from, target, v, maxAccel, maxSpeed, clearance, brakeAccel,
+            var cf = Caps(name);
+            p.Legs.Add(RoutePlan.Make(name, from, target, v, cf.Accel, cf.Top, clearance, cf.Brake,
                 BendAhead(bends, name, from, target, out var bt) ? new[] { bt } : null));
         }
         double eta = 0;

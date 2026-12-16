@@ -54,7 +54,8 @@ internal static class PbRoute
         MyAPIGateway.TerminalActionsHelper.GetTerminalSystemForGrid(grid)?.GetBlocksOfType(pbs);
         foreach (var pb in pbs)
         {
-            if (!(pb is IMyTerminalBlock tb) || !tb.IsFunctional || !tb.HasLocalPlayerAccess()) continue;
+            // a block switched off isn't flying, whatever its Custom Data still says
+            if (!(pb is IMyTerminalBlock tb) || !tb.IsWorking || !tb.HasLocalPlayerAccess()) continue;
             string cd = tb.CustomData;
             if (string.IsNullOrEmpty(cd) || !FlightList.Status(cd, out string state, out int point) || state != "flying") continue;
             // the list is read again only when the Custom Data changed

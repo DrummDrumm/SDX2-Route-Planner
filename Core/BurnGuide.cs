@@ -10,7 +10,8 @@ namespace SDX2_RoutePlanner;
 /// </summary>
 public static class BurnGuide
 {
-    public enum Phase { None, Burn, Coast, Brake }
+    /// <summary>What to do now. Turn: a parabolic route's turn burn, one heading held until the ship is on the next leg.</summary>
+    public enum Phase { None, Burn, Coast, Brake, Turn }
 
     /// <summary>How much the cues draw. Minimal: the nose, the aim mark and its label. Active adds brackets that
     /// close in as you line up, an angle ring, moving chevrons along the lead, a thrust gauge and a velocity box.
@@ -48,6 +49,79 @@ public static class BurnGuide
         var stop = RouteExport.StopPoint(path, out _);
         return V3.Distance(stop, leg.Target) < 1 ? leg : leg.EndingAt(stop);
     }
+
+    /// <summary>
+    /// Where you are on a leg flown with turn burns (a parabolic route, or a leg you bent): the straight stretch to fly
+    /// now (<see cref="Real"/>, planned to reach the next turn's start at its speed, or to the stop after the last
+    /// turn) along <see cref="From"/> → <see cref="To"/>, or the turn burn being flown (<see cref="InTurn"/>).
+    /// </summary>
+    public sealed class Step
+    {
+        /// <summary>The straight stretch from the ship, unpadded; null in a turn.</summary>
+        public RoutePlan Real;
+        /// <summary>The line flown: from the last turn's end (or the leg's start) to the next turn's corner (or the stop).</summary>
+        public V3 From, To;
+        /// <summary>A turn ahead or being flown (<see cref="Turn"/>); false after the last turn.</summary>
+        public bool HasTurn, InTurn;
+        public RouteCurve.Turn Turn;
+        /// <summary>The route point the turn is at, and the one it turns for (the next point, or the destination).</summary>
+        public string TurnName, After;
+        /// <summary>In a turn: seconds of its burn left, and the thrust it takes (% of full, NaN when not known).</summary>
+        public double TurnLeft, TurnPct = double.NaN;
+    }
+
+    /// <summary>A turn counts as done once the velocity is this share of the way round onto the next leg.</summary>
+    public const double TurnDone = 0.98;
+
+    /// <summary>
+    /// The step to fly by hand on a leg with turn burns: the first turn the ship isn't through yet. Inside a turn (past
+    /// its start along the leg before) it says how much of the burn is left, from how far the velocity has swung
+    /// round. Null when the leg being flown has no turn (fly it as a straight leg).
+    /// </summary>
+    public static Step TurnStep(RoutePath path, V3 ship, V3 vel, double fullAccel)
+    {
+        if (path == null || path.Legs.Count == 0) return null;
+        var leg = path.First;
+        if (!leg.Curved || leg.Turns.Count == 0) return null;
+        var from = leg.Start;
+        for (int k = 0; k < leg.Turns.Count; k++)
+        {
+            var t = leg.Turns[k];
+            if (t.Lead <= 1) continue; // straight on: nothing to do there
+            bool started = (ship - t.Entry).Dot(t.In) >= 0;
+            double speed = vel.Length, prog = speed > 1 ? (vel.Dot(t.Heading) / speed + t.SinHalf) / (2 * t.SinHalf) : 0;
+            prog = Math.Max(0, Math.Min(1, prog));
+            if (started && ((ship - t.Exit).Dot(t.Out) > 0 || prog >= TurnDone)) { from = t.Exit; continue; }
+            var s = new Step { From = from, To = t.Corner, HasTurn = true, Turn = t, TurnName = PointName(path, t.Point, leg), After = AfterName(path, leg, k) };
+            if (started)
+            {
+                s.InTurn = true;
+                double v = Math.Max(1, speed);
+                s.TurnLeft = (1 - prog) * 2 * t.Lead / v;
+                if (fullAccel > 0.01) s.TurnPct = Math.Max(1, Math.Min(100, v * v * t.SinHalf / t.Lead / fullAccel * 100));
+            }
+            else { var c = leg.CapsOf(k); s.Real = RoutePlan.Make(s.TurnName, ship, t.Entry, vel, c.Accel, c.Top, leg.Clearance, c.Brake, null, t.Speed); }
+            return s;
+        }
+        // past the last turn: straight on to where the leg ends (the stop, on the route's last leg)
+        var end = HandLeg(path); var cl = leg.CapsOf(leg.Turns.Count);
+        return new Step { From = from, To = end.Target, Real = RoutePlan.Make(end.TargetName, ship, end.Target, vel, cl.Accel, cl.Top, leg.Clearance, cl.Brake, null, leg.EndSpeed) };
+    }
+
+    private static string PointName(RoutePath path, V3 at, RoutePlan leg)
+    {
+        foreach (var w in path.Waypoints) if (V3.Distance(w.Pos, at) < 1) return w.Name;
+        return "Bend to " + leg.TargetName;
+    }
+
+    private static string AfterName(RoutePath path, RoutePlan leg, int k)
+    {
+        for (int j = k + 1; j < leg.Turns.Count; j++) if (leg.Turns[j].Lead > 1) return PointName(path, leg.Turns[j].Point, leg);
+        return leg.TargetName;
+    }
+
+    /// <summary>The countdown while in a turn: "TURN 45 s, then on to X".</summary>
+    public static string TurnNext(Step s) => s == null || !s.InTurn ? null : "TURN " + Fmt.Time(s.TurnLeft) + ", then on to " + Names.Short(s.After);
 
     /// <summary>
     /// The leg replanned with a pilot's slack: the stop pulled in by <see cref="ReactTime"/> at the closing speed (so
@@ -251,29 +325,16 @@ public static class BurnGuide
     }
 
     /// <summary>
-    /// Where the ship stops against the point (m): + past it (overshoot), − short of it. While braking, from how hard it
-    /// slows now (<paramref name="decel"/>, m/s²); otherwise only when even full thrust can't stop in time. NaN when it
-    /// isn't closing, isn't braking yet with room to stop, or slows too little to tell.
+    /// How far past the point the ship would stop braking at full thrust from now (m): + it overshoots even at 100%,
+    /// − the room to spare. Not from how hard it slows this moment (that swings with every tap of the throttle), only
+    /// from what the drives can do. While braking it is always given; before then only when full thrust already can't
+    /// stop in time. NaN when it isn't closing or the thrust isn't known.
     /// </summary>
-    public static double StopError(Phase phase, double dist, double closing, double endSpeed, double decel, double fullAccel)
+    public static double StopError(Phase phase, double dist, double closing, double endSpeed, double fullAccel)
     {
-        if (dist < 1 || closing <= endSpeed + 0.5) return double.NaN;
-        double dv2 = closing * closing - endSpeed * endSpeed;
-        if (phase == Phase.Brake && fullAccel > 0.01 && decel > 0.03 * fullAccel) return dv2 / (2 * decel) - dist;
-        if (fullAccel > 0.01)
-        {
-            double full = dv2 / (2 * fullAccel);
-            if (full > dist) return full - dist;
-        }
-        return double.NaN;
-    }
-
-    /// <summary>"overshoot 3.2 km", "short 850 m", "on the mark" (within 3% or 100 m, braking only) or null.</summary>
-    public static string StopText(Phase phase, double err, double dist)
-    {
-        if (double.IsNaN(err)) return null;
-        if (Math.Abs(err) <= Math.Max(100, 0.03 * dist)) return phase == Phase.Brake ? "stops on the mark" : null;
-        return (err > 0 ? "overshoot " : "short ") + Fmt.Dist(Math.Abs(err));
+        if (dist < 1 || closing <= endSpeed + 0.5 || fullAccel <= 0.01) return double.NaN;
+        double over = (closing * closing - endSpeed * endSpeed) / (2 * fullAccel) - dist;
+        return phase == Phase.Brake || over > 0 ? over : double.NaN;
     }
 
     /// <summary>
@@ -341,7 +402,7 @@ public static class BurnGuide
             }
         }
         string pct = double.IsNaN(thrustPct) ? "" : " " + (thrustPct > 100 ? ">100" : Fmt.Num(Math.Ceiling(thrustPct), "0")) + "%";
-        string label = (phase == Phase.Brake ? "BRAKE" : phase == Phase.Coast ? "CORRECT" : "BURN") + pct + (on ? (dock ? "  ON THE MARK" : "") : "  " + (dock ? TurnWords(noseX, noseY, aimX, aimY, angle) : Fmt.Num(angle, "0") + "°"));
+        string label = (phase == Phase.Brake ? "BRAKE" : phase == Phase.Coast ? "CORRECT" : phase == Phase.Turn ? "TURN" : "BURN") + pct + (on ? (dock ? "  ON THE MARK" : "") : "  " + (dock ? TurnWords(noseX, noseY, aimX, aimY, angle) : Fmt.Num(angle, "0") + "°"));
         // the label, the countdown to the next change and where the ship stops, on a tab in the theme's panel colours
         float lp = px * 0.8f, np = px * 0.7f, pad0 = px * 0.35f;
         float tw = Math.Max(c.TextWidth(label, lp), Math.Max(next != null ? c.TextWidth(next, np) : 0, stop != null ? c.TextWidth(stop, np) : 0));
@@ -621,5 +682,59 @@ public static class BurnGuide
                 c.Line(cx, cy, cx - sx * k, cy, w, col);
                 c.Line(cx, cy, cx, cy - sy * k, w, col);
             }
+    }
+}
+
+/// <summary>
+/// The stop call under the brake marker: whether full thrust still stops the ship in time
+/// (<see cref="BurnGuide.StopError"/>). "stops in time" while braking with room to spare; "overshoot X at full thrust"
+/// when even 100% can't. A change shows once it has held <see cref="Hold"/> s, and the figure is rounded to two digits
+/// and changes at most every <see cref="Refresh"/> s.
+/// </summary>
+public sealed class StopReadout
+{
+    /// <summary>Seconds a new call must hold before it is shown.</summary>
+    public const double Hold = 1.0;
+    /// <summary>Seconds between changes of the figure.</summary>
+    public const double Refresh = 1.0;
+
+    private const int None = int.MinValue;
+    private int shown = None, pending = None;
+    private double pendingSince, shownAt;
+    private string text;
+    private BurnGuide.Phase phase;
+
+    public void Reset() { shown = pending = None; text = null; }
+
+    /// <summary>The call to show now (null: nothing), and whether it is a warning (it overshoots at full thrust).</summary>
+    public string Update(double now, BurnGuide.Phase ph, double err, double dist, out bool bad)
+    {
+        bad = false;
+        if (ph != phase) { Reset(); phase = ph; }
+        if (double.IsNaN(err) || double.IsNaN(dist)) { Reset(); return null; }
+        // within 100 m, or 1% of the way, of stopping on the point at full thrust counts as stopping in time
+        int sign = err > Math.Max(100, 0.01 * dist) ? 1 : 0;
+        if (sign == shown) pending = None;
+        else
+        {
+            if (sign != pending) { pending = sign; pendingSince = now; }
+            if (now - pendingSince >= Hold) { shown = sign; pending = None; shownAt = double.NegativeInfinity; }
+        }
+        if (shown == None) return null;
+        if (now - shownAt >= Refresh && (shown == 0 || sign == shown))
+        {
+            shownAt = now;
+            text = shown == 0 ? (ph == BurnGuide.Phase.Brake ? "stops in time" : null) : "overshoot " + Fmt.Dist(TwoDigits(err)) + " at full thrust";
+        }
+        bad = shown > 0 && text != null;
+        return text;
+    }
+
+    /// <summary>A distance rounded to two significant digits (1 234 567 m → 1 200 000 m).</summary>
+    public static double TwoDigits(double a)
+    {
+        if (a <= 0 || double.IsNaN(a) || double.IsInfinity(a)) return a;
+        double p = Math.Pow(10, Math.Floor(Math.Log10(a)) - 1);
+        return Math.Round(a / p) * p;
     }
 }
