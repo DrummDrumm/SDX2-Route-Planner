@@ -68,7 +68,7 @@ internal static class GameState
             // among the server's points of interest you have discovered (the ones in the N list)
             var known = new List<KeyValuePair<string, V3>>();
             foreach (var g in gps) if (SystemData.IsStationGps(g.Name)) known.Add(new KeyValuePair<string, V3>(g.Name, V(g.Coords)));
-            SystemData.SetKnownStations(known, PoiWatch.Stations(now, s.Pois));
+            SystemData.SetKnownStations(known, PoiWatch.Stations(now));
             foreach (var g in gps)
             {
                 if (!g.ShowOnHud) continue;

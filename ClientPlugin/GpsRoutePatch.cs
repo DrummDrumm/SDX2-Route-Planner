@@ -11,7 +11,8 @@ namespace SDX2_RoutePlanner;
 
 /// <summary>
 /// The terminal's GPS tab: a "Send to route planner" button beside "Copy to clipboard" that makes the selected GPS
-/// the route's destination (as Shift+click on it in the full map does).
+/// the route's destination (as Shift+click on it in the full map does). Not there in worlds without Flip and Burn;
+/// while the planner is paused (admin mode, spectator, AFK) it says so and changes nothing.
 /// </summary>
 [HarmonyPatch]
 internal static class GpsRoutePatch
@@ -22,6 +23,7 @@ internal static class GpsRoutePatch
 
     private static void Postfix(IMyGuiControlsParent controlsParent)
     {
+        if (!WorldGate.Active) return;
         try
         {
             var controls = controlsParent?.Controls;
@@ -44,7 +46,8 @@ internal static class GpsRoutePatch
         try
         {
             var gps = list != null && list.SelectedItems.Count == 1 ? list.SelectedItems[0].UserData as MyGps : null;
-            if (gps == null) msg = "Select one GPS first.";
+            if (PlayGuard.Blocked) msg = SidePreview.Paused;
+            else if (gps == null) msg = "Select one GPS first.";
             else
             {
                 var p = gps.Coords;

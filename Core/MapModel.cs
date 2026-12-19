@@ -72,9 +72,6 @@ public sealed class MapSnapshot
     public double MaxSpeed = RoutePlan.DefaultMaxSpeed;
 
     public readonly List<Marker> Gps = new List<Marker>();
-    /// <summary>The server's points of interest that aren't discovered stations (from SDX2's GameCore mod, the ones in the N list).</summary>
-    public readonly List<Poi> Pois = new List<Poi>();
-    public struct Poi { public string Name; public V3 Pos; public bool Unknown; }
     /// <summary>Other ships on a shared route (the "ship routes" layer): from the plan in a share code, not from the ships.</summary>
     public readonly List<OtherRoute> Others = new List<OtherRoute>();
     /// <summary>A ship other than the one you fly: the route it was sent on and where its plan has it now.</summary>

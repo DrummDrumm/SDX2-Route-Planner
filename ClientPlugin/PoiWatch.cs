@@ -9,9 +9,8 @@ namespace SDX2_RoutePlanner;
 /// <summary>
 /// The stations among the points of interest SDX2's GameCore mod (workshop 3580646967) holds for you: the same ones it
 /// lists under Flip and Burn's N (Session.ClientPointsOfInterest, sent by the server per player). Only discovered ones
-/// count as stations: the server sends an undiscovered point without its name and category, so the map shows no
-/// station you haven't found. The other points go on the map as markers: an undiscovered one as "Unknown Point of
-/// Interest" (what the N list calls it), a discovered one by its name. Read only; nothing is asked of the server.
+/// count: the server sends an undiscovered point without its name and category, and those are skipped. Points that
+/// aren't stations aren't kept. Read only; nothing is asked of the server.
 /// </summary>
 internal static class PoiWatch
 {
@@ -25,13 +24,9 @@ internal static class PoiWatch
 
     public static void Reset() { found = false; failed = false; nextSearch = 0; fName = null; }
 
-    public const string UnknownName = "Unknown Point of Interest";
-
-    /// <summary>The discovered stations (name, position); empty without the mod. <paramref name="others"/> gets the
-    /// other points: Name, Pos, and Unknown for an undiscovered one.</summary>
-    public static List<KeyValuePair<string, V3>> Stations(double now, List<MapSnapshot.Poi> others)
+    /// <summary>The discovered stations (name, position); empty without the mod.</summary>
+    public static List<KeyValuePair<string, V3>> Stations(double now)
     {
-        others.Clear();
         try
         {
             if (!found && !failed && now >= nextSearch && MyScriptManager.Static != null)
@@ -61,14 +56,14 @@ internal static class PoiWatch
                     { failed = true; found = false; Plugin.Log("GameCore's point data has changed: stations come from your GPS only"); return none; }
                 }
                 string name = (fName.GetValue(p) as string)?.Trim(), category = fCategory.GetValue(p) as string;
+                // undiscovered (no name, no category): left alone, its position isn't read
+                if (string.IsNullOrEmpty(name) || string.IsNullOrEmpty(category)) continue;
+                if (category.IndexOf("Station", StringComparison.OrdinalIgnoreCase) < 0) continue;
                 var pos = new V3((double)fX.GetValue(p), (double)fY.GetValue(p), (double)fZ.GetValue(p));
-                // undiscovered: no name, no category
-                bool unknown = string.IsNullOrEmpty(name) || string.IsNullOrEmpty(category);
-                if (!unknown && category.IndexOf("Station", StringComparison.OrdinalIgnoreCase) >= 0) list.Add(new KeyValuePair<string, V3>(name, pos));
-                else others.Add(new MapSnapshot.Poi { Name = unknown ? UnknownName : name, Pos = pos, Unknown = unknown });
+                list.Add(new KeyValuePair<string, V3>(name, pos));
             }
             return list;
         }
-        catch (Exception e) { others.Clear(); Plugin.LogThrottled("point of interest read failed: " + (e.InnerException ?? e).Message); return none; }
+        catch (Exception e) { Plugin.LogThrottled("point of interest read failed: " + (e.InnerException ?? e).Message); return none; }
     }
 }

@@ -16,12 +16,12 @@ is the planning. Each works without the other; with both loaded, the route plann
   water use, Nexus sector borders crossed, and detours round planets, moons and (optionally) the asteroid fields.
 - **No map of its own:** the panel and the GPS list are the whole plugin. SDX2 System Map, when loaded, draws the
   planned route (see "With SDX2 System Map" below).
-- **Read-only:** it reads your own ship, your GPS list and Flip and Burn's list (and, while the Route Autopilot
-  script flies a list on your ship, that block's Custom Data, to show the list on the map). It never writes to a programmable
-  block, to any Custom Data, or to Flip and Burn's list or selection. The only things it does outside its own
+- **Read-only:** it reads your own ship, your GPS list, Flip and Burn's list and the points of interest you have
+  discovered (and, while the Route Autopilot script flies a list on your ship, that block's Custom Data, to show the
+  list on the map). It never writes to a programmable block, to any Custom Data, or to Flip and Burn's list or selection. The only things it does outside its own
   windows are opening and closing Flip and Burn's N list window and, when you ask, putting text on your clipboard.
 - **No stations built in:** a station is known and routed to only when its GPS point, named `region.place.STN`,
-  is in your own GPS list.
+  is in your own GPS list, or it is among the points of interest you have discovered in game.
 - **Server rules:** everything runs on your PC and shows nothing the game does not already give you. It hides
   itself in admin mode and spectator, and is view-only while you are AFK.
 - **Needs** the SDX2 Flip and Burn mod. In worlds without it the plugin stays off (only its settings window opens).

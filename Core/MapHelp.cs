@@ -22,7 +22,7 @@ public static class MapHelp
             "- An entry in Flip and Burn's N list. With Keep the N list open on a pick (settings) the list is opened again after the pick.\n" +
             "- A saved GPS point: select it on the terminal's GPS tab and click Send to route planner. " +
             "Such a destination is kept in the planner only: Flip and Burn's own pick and its HUD marker stay as they are.\n" +
-            "- Stations: none are built in. A station is known and routed to only when its GPS point, named region.place.STN, is in your own GPS list.\n" +
+            "- Stations: none are built in. A station is known and routed to only when its GPS point, named region.place.STN, is in your own GPS list, or it is among the points of interest you have discovered.\n" +
             "- Waypoints: add, drag and remove them on the System Map (Shift+right-click); the route goes through them in order."),
 
         ("THE ROUTE PLAN",
@@ -70,7 +70,7 @@ public static class MapHelp
             "Change them on the Keys tab: click a key and press the new keys (Esc cancels, Backspace unbinds). A key shared with one of the game's controls shows (!)."),
 
         ("SERVERS, RULES AND PAUSES",
-            "- Everything runs on your PC. The planner reads your own ship, your GPS list and Flip and Burn's list. It reads no other grid, no chat and nothing from Spectrum.\n" +
+            "- Everything runs on your PC. The planner reads your own ship, your GPS list, Flip and Burn's list and the points of interest you have discovered. It reads no other grid, no chat and nothing from Spectrum.\n" +
             "- Saved on your PC: its settings, and the size and gravity well of each planet your game has loaded (so routes go round them from then on).\n" +
             "- It writes to nothing in the world: no block, no Custom Data, not Flip and Burn's list or selection. It only opens and closes Flip and Burn's N list window, " +
             "and the plan leaves it through your clipboard.\n" +
@@ -79,7 +79,7 @@ public static class MapHelp
         ("IF SOMETHING'S WRONG",
             "- No panel, no keys: the world has no Flip and Burn mod, you're in admin mode or spectator, or Only in cockpit is on and you're on foot.\n" +
             "- The route isn't on the System Map: that plugin isn't loaded, or its version doesn't draw planner routes yet.\n" +
-            "- A station is missing: add its GPS point, named region.place.STN, to your GPS list.\n" +
+            "- A station is missing: discover it in game, or add its GPS point, named region.place.STN, to your GPS list.\n" +
             "- A key does something else too: it is also one of the game's controls (it shows (!) on the Keys tab); rebind it.\n" +
             "- The settings file is Storage\\SDX2_RoutePlanner.ini in the game's AppData folder; ships' own settings are in Storage\\SDX2_RoutePlanner_Ships."),
     };

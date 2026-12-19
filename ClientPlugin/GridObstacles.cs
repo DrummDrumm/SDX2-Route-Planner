@@ -4,7 +4,8 @@ using System.Collections.Generic;
 namespace SDX2_RoutePlanner;
 
 /// <summary>
-/// What the route keeps out of besides the worlds: the stations you know (those with a GPS point in your list).
+/// What the route keeps out of besides the worlds: the stations you know (those with a GPS point in
+/// your list, and those among the points of interest you have discovered).
 /// No grid is read: not yours, not your faction's, not anyone's (SDX2's plugin rules). Refreshed every few seconds;
 /// used when a route is planned.
 /// </summary>
