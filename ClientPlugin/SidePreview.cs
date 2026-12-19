@@ -1012,22 +1012,34 @@ internal static class SidePreview
 
     private static Box panelBox; // the route panel this frame
 
+    /// <summary>What the ship is to do now on the route: the turn step (or null), the leg, the leg with its slack, the phase.</summary>
+    private struct CueStep { public BurnGuide.Step Step; public RoutePlan Real, Leg; public BurnGuide.Phase Phase; }
+
+    private static CueStep StepNow(RoutePath path, bool autopilot)
+    {
+        var c = new CueStep();
+        if (path.Legs.Count == 0) return c;
+        // a parabolic route (or a leg you bent): straight stretches between turn burns, each turn one heading held
+        c.Step = BurnGuide.TurnStep(path, Snap.ShipPos, Snap.ShipVel, Snap.MaxAccel);
+        bool turning = c.Step != null && c.Step.InTurn;
+        c.Real = c.Step != null ? c.Step.Real : BurnGuide.HandLeg(path); // ends where the route stops, not on a world's centre
+        c.Leg = turning ? null // with a pilot's slack, or the autopilot's own
+            : autopilot ? BurnGuide.Padded(c.Real, Snap.ShipPos, Snap.ShipVel, AutopilotPath.FlipBuffer, AutopilotPath.BrakeShare)
+            : BurnGuide.Padded(c.Real, Snap.ShipPos, Snap.ShipVel);
+        c.Phase = turning ? BurnGuide.Phase.Turn : autopilot ? AutopilotPath.PhaseOf(c.Leg, Snap.ShipPos, Snap.ShipVel, Snap.ShipFwd) : BurnGuide.PhaseOf(c.Leg);
+        return c;
+    }
+
     /// <summary>
     /// Flying by hand: your nose's marker and where to point it to burn onto the route's line (or brake along it, or
     /// correct a drift while coasting), projected through the game's camera. Drawing only.
     /// </summary>
-    private static bool DrawBurnGuide(RoutePath path, float sw, float sh, float px, Box line = default, bool autopilot = false)
+    private static bool DrawBurnGuide(RoutePath path, CueStep cue, float sw, float sh, float px, Box line, bool autopilot)
     {
         var cam = Sandbox.Game.World.MySector.MainCamera;
         if (cam == null || path.Legs.Count == 0) return false;
-        // a parabolic route (or a leg you bent): straight stretches between turn burns, each turn one heading held
-        var step = BurnGuide.TurnStep(path, Snap.ShipPos, Snap.ShipVel, Snap.MaxAccel);
-        bool turning = step != null && step.InTurn;
-        var real = step != null ? step.Real : BurnGuide.HandLeg(path); // ends where the route stops, not on a world's centre
-        var leg = turning ? null // with a pilot's slack, or the autopilot's own
-            : autopilot ? BurnGuide.Padded(real, Snap.ShipPos, Snap.ShipVel, AutopilotPath.FlipBuffer, AutopilotPath.BrakeShare)
-            : BurnGuide.Padded(real, Snap.ShipPos, Snap.ShipVel);
-        var phase = turning ? BurnGuide.Phase.Turn : autopilot ? AutopilotPath.PhaseOf(leg, Snap.ShipPos, Snap.ShipVel, Snap.ShipFwd) : BurnGuide.PhaseOf(leg);
+        var step = cue.Step; var real = cue.Real; var leg = cue.Leg; var phase = cue.Phase;
+        bool turning = phase == BurnGuide.Phase.Turn;
         int n = path.Next;
         // (the autopilot flies at the point from where it is, not back onto a line)
         var from = step != null ? step.From : autopilot ? Snap.ShipPos : n > 0 && n - 1 < path.Waypoints.Count ? path.Waypoints[n - 1].Pos : Tracker.PlanFrom;
@@ -1146,10 +1158,25 @@ internal static class SidePreview
             Snap.ShipPos, Snap.ShipVel, path.Distance, path.Eta, Snap.FnbTargetName, out string sub, autopilot);
         BurnGuide.Style = hs.Cues;
         BurnGuide.Clock = Plugin.Now;
-        var line = ManualGuide.Line(canvas, sw, sh * hs.HudY, px * 0.9f * hs.HudSize, text, sub, sw * hs.HudX, sh, n, path.Waypoints.Count + 1, autopilot ? "AUTOPILOT" : "MANUAL");
+        var cue = StepNow(path, autopilot);
+        bool resting = autopilot && PbRoute.Resting(Snap.ShipPos, Snap.ShipVel);
+        Box line = default;
+        if (hs.TopPanel)
+            line = ManualGuide.Line(canvas, sw, sh * hs.HudY, px * 0.9f * hs.HudSize, text, sub, sw * hs.HudX, sh, n, path.Waypoints.Count + 1,
+                autopilot ? "AUTOPILOT" : "MANUAL", cue.Phase == BurnGuide.Phase.Brake && !resting ? "BRAKE" : null);
         BurnGuide.LastTab = default;
-        if (autopilot && PbRoute.Resting(Snap.ShipPos, Snap.ShipVel)) return false; // holding at a stop: the line alone
-        return DrawBurnGuide(path, sw, sh, px * hs.HudSize, line, autopilot);
+        if (autopilot && (Snap.MaxAccel <= 0.01 || resting)) return false; // no thrust known, or holding at a stop: the line alone
+        return DrawBurnGuide(path, cue, sw, sh, px * hs.HudSize, line, autopilot);
+    }
+
+    /// <summary>The Route Autopilot's own full stop (its brake command): the top panel alone, as it follows no route.</summary>
+    private static void DrawStop(float sw, float sh, float px)
+    {
+        var hs = Plugin.Settings;
+        if (!hs.TopPanel) return;
+        BurnGuide.Style = hs.Cues;
+        string text = ManualGuide.StopText(Snap.ShipVel.Length, Snap.MaxAccel, out string sub);
+        ManualGuide.Line(canvas, sw, sh * hs.HudY, px * 0.9f * hs.HudSize, text, sub, sw * hs.HudX, sh, head: "AUTOPILOT", status: "BRAKE");
     }
 
     /// <summary>Nothing but the game view is up: no pause menu, terminal, settings window or other screen over it.</summary>
@@ -1183,6 +1210,7 @@ internal static class SidePreview
         // flying the planned route by hand, or the autopilot block flying its list: the cues (not under the list)
         bool clear = GameViewClear(); // not over the pause menu or another screen
         bool noseDrawn = false, cues = clear && Snap.HasShip && !navOpen && Plugin.Settings.FlightCues, byPb = PbRoute.Flying;
+        if (cues && PbRoute.Braking) { DrawStop(sw, sh, px); cues = false; }
         var cuePath = !cues ? null : byPb ? PbRoute.CuePath(Snap.ShipPos, Snap.ShipVel, Snap.MaxAccel, Snap.MaxSpeed) : path;
         bool hadCues = cuesSet; cuesSet = false;
         if (cuePath != null) noseDrawn = DrawCues(cuePath, sw, sh, px, byPb);

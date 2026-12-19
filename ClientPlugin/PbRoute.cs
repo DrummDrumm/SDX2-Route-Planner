@@ -8,7 +8,8 @@ namespace SDX2_RoutePlanner;
 
 /// <summary>
 /// The flight list the Route Autopilot script is flying on the ship you control, read so the map can show it.
-/// Every two seconds (twice a second while it flies) it looks at the Custom Data of the programmable blocks on that ship you have access to, for
+/// Twice a second it looks at the Custom Data of the programmable blocks on that ship you have access to (the blocks
+/// themselves are looked up every two seconds), for
 /// the script's Status section (FlightList.Status) and the flight list beside it. Read only: nothing is written
 /// to any block, no block is run or switched, and what is read goes no further than the route handed to the map
 /// (RouteHandoff). Other ships are not looked at.
@@ -16,12 +17,15 @@ namespace SDX2_RoutePlanner;
 internal static class PbRoute
 {
     private static readonly List<IngamePB> pbs = new List<IngamePB>();
-    private static double nextScan;
+    private static double nextScan, nextBlocks;
+    private static MyCubeGrid scanned; // the ship pbs was read from
     private static string seenData;
     private static bool told;
 
     /// <summary>The script is flying its list now.</summary>
     public static bool Flying { get; private set; }
+    /// <summary>The script is braking the ship to a stop (its brake command, or low water), whatever its list says.</summary>
+    public static bool Braking { get; private set; }
     /// <summary>The list being flown, and the point it is flying to (from 0).</summary>
     public static List<FlightList.Point> List { get; private set; }
     public static int Next { get; private set; }
@@ -30,7 +34,7 @@ internal static class PbRoute
 
     private static int ahead, reported; // the point the cues are at: the script's own, or past a point just flown through
 
-    /// <summary>The list as a route from where the ship is now, for the flight cues; null with none or no thrust known.</summary>
+    /// <summary>The list as a route from where the ship is now, for the flight cues; null with none.</summary>
     public static RoutePath CuePath(V3 ship, V3 vel, double fullAccel, double maxSpeed)
     {
         if (!Flying || Full == null) return null;
@@ -43,15 +47,15 @@ internal static class PbRoute
     /// <summary>At rest at a stop of the list (a wait, or turning to face).</summary>
     public static bool Resting(V3 ship, V3 vel) => AutopilotPath.Resting(Full, ahead, ship, vel);
 
-    public static void Reset() { Flying = false; List = null; Full = null; Next = 0; reported = -1; nextScan = 0; seenData = null; told = false; pbs.Clear(); }
+    public static void Reset() { Flying = Braking = false; List = null; Full = null; Next = 0; reported = -1; nextScan = nextBlocks = 0; scanned = null; seenData = null; told = false; pbs.Clear(); }
 
     public static void Update(double now)
     {
         if (now < nextScan) return;
-        nextScan = now + (Flying ? 0.5 : 2); // (the cues follow it from point to point)
+        nextScan = now + 0.5; // (the HUD line says MANUAL until this sees it fly; the cues follow it from point to point)
         bool was = Flying;
-        try { Read(); }
-        catch (Exception e) { Flying = false; Plugin.LogThrottled("reading the autopilot block failed: " + e.Message); }
+        try { Read(now); }
+        catch (Exception e) { Flying = Braking = false; Plugin.LogThrottled("reading the autopilot block failed: " + e.Message); }
         if (Flying && !was && !told)
         {
             told = true;
@@ -61,20 +65,26 @@ internal static class PbRoute
         if (!Flying) told = false;
     }
 
-    private static void Read()
+    private static void Read(double now)
     {
-        Flying = false;
+        Flying = Braking = false;
         if (!WorldGate.Active || PlayGuard.Blocked) return;
         var grid = Sandbox.Game.World.MySession.Static?.ControlledEntity?.Entity?.GetTopMostParent() as MyCubeGrid;
         if (grid == null) return;
-        pbs.Clear();
-        MyAPIGateway.TerminalActionsHelper.GetTerminalSystemForGrid(grid)?.GetBlocksOfType(pbs);
+        if (grid != scanned || now >= nextBlocks)
+        {
+            nextBlocks = now + 2; scanned = grid;
+            pbs.Clear();
+            MyAPIGateway.TerminalActionsHelper.GetTerminalSystemForGrid(grid)?.GetBlocksOfType(pbs);
+        }
         foreach (var pb in pbs)
         {
             // a block switched off isn't flying, whatever its Custom Data still says
-            if (!(pb is IMyTerminalBlock tb) || !tb.IsWorking || !tb.HasLocalPlayerAccess()) continue;
+            if (!(pb is IMyTerminalBlock tb) || tb.Closed || !tb.IsWorking || !tb.HasLocalPlayerAccess()) continue;
             string cd = tb.CustomData;
-            if (string.IsNullOrEmpty(cd) || !FlightList.Status(cd, out string state, out int point) || state != "flying") continue;
+            if (string.IsNullOrEmpty(cd) || !FlightList.Status(cd, out string state, out int point)) continue;
+            if (state == "brake") { Braking = true; return; }
+            if (state != "flying") continue;
             // the list is read again only when the Custom Data changed
             if (!ReferenceEquals(cd, seenData) && cd != seenData)
             {

@@ -61,6 +61,7 @@ internal static class FlipAndBurnLink
         utilities = null;
         registered = false; ApiReady = false; found = false; nextSearch = 0;
         getVelocity = null; isNavMenuOpen = null; setNavMenuOpen = null;
+        ForgetTypes();
     }
 
     private static void OnMessage(object obj)
@@ -114,7 +115,19 @@ internal static class FlipAndBurnLink
         catch (Exception e) { Plugin.Log("Flip and Burn search failed: " + e.Message); }
     }
 
-    // members of Flip and Burn's own types, looked up once
+    /// <summary>
+    /// Mods are compiled again for each world, so a member looked up in the last world's Flip and Burn fails on this
+    /// one's objects (its max acceleration read as 0 from the second world on).
+    /// </summary>
+    private static void ForgetTypes()
+    {
+        sessionHud = hudSelection = hudNavMenu = sessionConfig = null; menuSearching = null;
+        getThrustData = getAs = menuClose = null; speedControllerType = null;
+        thrustValid = thrustAccel = settingsMaxSpeed = ctrlState = null; configValue = stateValue = null;
+        selType = null; selName = selPos = null; selRing = null;
+    }
+
+    // members of Flip and Burn's own types, looked up once a world
     private static MethodInfo menuClose;
     private static FieldInfo thrustValid, thrustAccel, settingsMaxSpeed, ctrlState;
     private static PropertyInfo configValue, stateValue;
@@ -217,7 +230,7 @@ internal static class FlipAndBurnLink
             if (!(bool)thrustValid.GetValue(data)) return 0;
             return (double)thrustAccel.GetValue(data);
         }
-        catch { return 0; }
+        catch (Exception e) { Plugin.LogThrottled("reading Flip and Burn's max acceleration failed: " + (e.InnerException ?? e).Message); return 0; }
     }
 
     /// <summary>F&amp;B's speed cap (Settings.MaxSpeed), or 50 km/s.</summary>

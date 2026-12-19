@@ -60,12 +60,20 @@ public static class ManualGuide
         return text;
     }
 
-    /// <summary>The line's box on the HUD: MANUAL (or AUTOPILOT), the text, and the sub-line under it, centred on cx.</summary>
-    public static Box Line(IMapCanvas c, float screenW, float y, float px, string text, string sub, float cx = float.NaN, float screenH = float.NaN, int index = -1, int count = 0, string head = "MANUAL")
+    /// <summary>The text while the Route Autopilot's own full stop runs: the speed left, and the time to rest at the
+    /// ship's full thrust (accel 0: not known).</summary>
+    public static string StopText(double speed, double accel, out string sub)
+    {
+        sub = "Route Autopilot: full stop";
+        return "to a stop    " + Fmt.Speed(speed) + (accel > 0.01 && speed >= 1 ? "    about " + Fmt.Time(speed / accel) : "");
+    }
+
+    /// <summary>The line's box on the HUD: MANUAL (or AUTOPILOT), a status after it (BRAKE; null: none), the text, and the sub-line under it, centred on cx.</summary>
+    public static Box Line(IMapCanvas c, float screenW, float y, float px, string text, string sub, float cx = float.NaN, float screenH = float.NaN, int index = -1, int count = 0, string head = "MANUAL", string status = null)
     {
         var t = MapTheme.Current;
         float u = px / 12f, pad = px * 1.1f, gap = px * 0.7f;
-        float hw = c.TextWidth(head, px), tw = c.TextWidth(text, px);
+        float headW = c.TextWidth(head, px), hw = headW + (status == null ? 0 : gap + c.TextWidth(status, px)), tw = c.TextWidth(text, px);
         float w = Math.Max(hw + gap + tw, c.TextWidth(sub, px * 0.8f)) + pad * 2, h = px * 3.1f;
         if (float.IsNaN(cx)) cx = screenW / 2;
         float x = Math.Max(0, Math.Min(screenW - w, cx - w / 2));
@@ -74,6 +82,7 @@ public static class ManualGuide
         PanelStyle.Frame(c, b, u, px, null);
         float lx = x + (w - (hw + gap + tw)) / 2, ty = y + px * 0.45f;
         c.Text(head, lx, ty, px, t.Accent);
+        if (status != null) c.Text(status, lx + headW + gap, ty, px, t.Brake);
         c.Text(text, lx + hw + gap, ty, px, t.Text);
         c.Text(sub, x + w / 2, y + px * 1.65f, px * 0.8f, t.Dim, TextAnchor.Center);
         if (BurnGuide.Style != BurnGuide.CueStyle.Minimal)

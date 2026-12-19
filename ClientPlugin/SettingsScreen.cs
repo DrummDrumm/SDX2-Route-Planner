@@ -270,14 +270,15 @@ internal sealed class SettingsScreen : MyGuiScreenBase
         Column(leftL, leftC, top);
         Section("ROUTE");
         Check("Flight cues", "With a route planned and Flip and Burn's list closed: a line saying which point you are flying to, and markers for your nose and where to point it to burn, coast or brake along the route. While the Route Autopilot flies, the same for the list in its block.", s.FlightCues, v => s.FlightCues = v);
+        Check("Top panel", "The flight cues' panel at the top of the screen: MANUAL or AUTOPILOT, BRAKE while braking, the point you are flying to, distance, speed and ETA. Off: only the nose and aim markers show.", s.TopPanel, v => s.TopPanel = v);
         Combo("Cue style", "Minimal: the nose marker, the aim mark and its label. Active: adds brackets that close in as you line up, an angle ring, moving chevrons, a thrust gauge, a velocity box and the route's points under the MANUAL line. Docking: the same drawn like Docking Solutions' cues, with a dotted line through nested boxes, the turn in words and a segmented thrust bar.",
             new List<string> { "Minimal", "Active", "Docking" }, (int)s.Cues, i => s.CueStyle = ((BurnGuide.CueStyle)i).ToString());
         Combo("Copy route as", "What the copy key and the COPY buttons put on your clipboard. Flight list: the planner's own list, with stop and through and the speeds, for the Route Autopilot script or to read. NAVOS Journey: one line per point (speed, stop, GPS, thrust) to paste between a Journey's Start and End lines in a NAVOS block's Custom Data; every point is a stop. GPS lines: the points alone, for the GPS tab or any other script.",
             new List<string> { "Flight list", "NAVOS Journey", "GPS lines" }, (int)s.CopyFormat, i => s.CopyAs = ((RoutePrint.Format)i).ToString());
         Check("Nose marker for the crosshair", "While seated: replace the game's crosshair with the nose marker.", s.HideCrosshair, v => s.HideCrosshair = v);
-        Slider("Manual line across", s.HudX, 0f, 1f, v => s.HudX = v, v => (v * 100).ToString("0", CultureInfo.InvariantCulture) + "%");
-        Slider("Manual line down", s.HudY, 0f, 0.95f, v => s.HudY = v, v => (v * 100).ToString("0", CultureInfo.InvariantCulture) + "%");
-        Slider("Manual line size", s.HudSize, 0.6f, 1.8f, v => s.HudSize = v, v => v.ToString("0.00", CultureInfo.InvariantCulture) + "x", "The line's size, and the nose and aim markers'.");
+        Slider("Top panel across", s.HudX, 0f, 1f, v => s.HudX = v, v => (v * 100).ToString("0", CultureInfo.InvariantCulture) + "%");
+        Slider("Top panel down", s.HudY, 0f, 0.95f, v => s.HudY = v, v => (v * 100).ToString("0", CultureInfo.InvariantCulture) + "%");
+        Slider("Top panel size", s.HudSize, 0.6f, 1.8f, v => s.HudSize = v, v => v.ToString("0.00", CultureInfo.InvariantCulture) + "x", "The panel's size, and the nose and aim markers'.");
         Check("Detours round worlds", "Bend the route round planets and moons in the way .", s.AvoidBodies, v => { s.AvoidBodies = v; Replan(); });
         Check("Keep out of asteroid fields", "Also go over or under the Belt and round the Trojans and Greeks, unless the route starts or ends in them.", s.AvoidFields, v => { s.AvoidFields = v; Replan(); });
         Slider("Offset", (float)s.OffsetKm, 0.5f, 20, v => { s.OffsetKm = Math.Round(v * 2) / 2; RouteExport.Offset = s.OffsetKm * 1000; Replan(); },
@@ -579,6 +580,7 @@ internal sealed class SettingsScreen : MyGuiScreenBase
         var s = Plugin.Settings; var d = new MapSettings();
         s.OnlyInCockpit = d.OnlyInCockpit; s.KeepNavOpen = d.KeepNavOpen; s.PlanSide = d.PlanSide;
         s.PlanX = d.PlanX; s.PlanY = d.PlanY; s.PlanScale = d.PlanScale;
+        s.TopPanel = d.TopPanel; s.HudX = d.HudX; s.HudY = d.HudY; s.HudSize = d.HudSize;
         s.Theme = d.Theme; s.Palettes.Clear(); s.Colors.Clear(); s.ApplyLook();
         s.Ultra = d.Ultra; SidePreview.ApplyQuality(d.Ultra);
         s.AvoidBodies = d.AvoidBodies; s.AvoidFields = d.AvoidFields; s.OffsetKm = d.OffsetKm; RouteExport.Offset = d.OffsetKm * 1000;

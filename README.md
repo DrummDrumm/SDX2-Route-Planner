@@ -128,6 +128,8 @@ and the destination, and the nose and burn markers. While the Route Autopilot fl
 what it is doing: the line is headed AUTOPILOT, and the points, speeds and thrust are those of the flight list in its block
 (also when that is not the route in the planner). Its flip is worked out from the script's default settings, so the
 countdown can be some seconds off. They go back to your own route when you take the controls.
+The line adds **BRAKE** while it is time to brake, and while the script runs its own brake command (a full stop).
+**Top panel** on the settings' Route tab turns the line off and leaves the markers.
 
 On a parabolic route (or a leg you bent) the cues fly it in stretches: straight to where the next turn starts,
 arriving at the turn's speed, then **TURN**: point the nose at the turn's mark and hold it there at the thrust shown

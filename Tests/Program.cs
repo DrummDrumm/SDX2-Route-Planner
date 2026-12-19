@@ -1595,7 +1595,15 @@ internal static class Program
                 var mid = AutopilotPath.Make(FlightList.Parse("GPS:1 stop Far:10000000:0:0:\n"), 0, V3.Zero, new V3(5000, 0, 0), 100, 50000);
                 Check(AutopilotPath.PhaseOf(mid.First, V3.Zero, new V3(5000, 0, 0), new V3(1, 0, 0)) == BurnGuide.Phase.Burn && AutopilotPath.PhaseOf(mid.First, V3.Zero, new V3(5000, 0, 0), new V3(-1, 0, 0)) == BurnGuide.Phase.Brake, "autopilot cues: braking once it has flipped");
                 Check(AutopilotPath.Resting(rd, 2, new V3(3000000, 1000000, 100), new V3(1, 0, 0)) && !AutopilotPath.Resting(rd, 2, new V3(3000000, 1000000, 100), new V3(50, 0, 0)) && !AutopilotPath.Resting(rd, 0, new V3(1000000, 0, 0), V3.Zero), "autopilot cues: at rest at a stop, not at a through point");
-                Check(AutopilotPath.Make(rd, 0, V3.Zero, V3.Zero, 0, 0) == null && AutopilotPath.Make(null, 0, V3.Zero, V3.Zero, 1, 0) == null, "autopilot cues: none without thrust or a list");
+                var noThrust = AutopilotPath.Make(rd, 0, V3.Zero, new V3(1000, 0, 0), 0, 0);
+                Check(noThrust != null && noThrust.Legs.Count == rd.Points.Count && noThrust.Distance > 0 && !noThrust.First.HasBurnPlan && AutopilotPath.Make(null, 0, V3.Zero, V3.Zero, 1, 0) == null, "autopilot cues: the HUD line's route without thrust known, none without a list");
+                string stopT = ManualGuide.StopText(1000, 10, out string stopS);
+                Check(stopT.StartsWith("to a stop") && stopT.Contains("about " + Fmt.Time(100)) && !ManualGuide.StopText(1000, 0, out _).Contains("about") && stopS.Contains("full stop"), "top panel: the autopilot's full stop");
+                Check(FlightList.Status("[A Status]\nscript=Route Autopilot\nstate=brake\npoint=0\n", out string brSt, out _) && brSt == "brake", "top panel: the script's brake state is read");
+                var cPlain = new MeasureCanvas(); var cBrake = new MeasureCanvas();
+                float wPlain = ManualGuide.Line(cPlain, 1920, 50, 20, "to X", "s").W, wBrake = ManualGuide.Line(cBrake, 1920, 50, 20, "to X", "s", status: "BRAKE").W;
+                Check(wBrake > wPlain, "top panel: BRAKE gets its own room");
+                ManualGuide.Text(noThrust.TargetName, 0, 3, "A", rd.Points[0].Pos, "B", rd.Points[1].Pos, V3.Zero, new V3(1000, 0, 0), noThrust.Distance, noThrust.Eta, null, out _, true);
                 ManualGuide.Text("Dock", 2, 3, "Dock", new V3(1e6, 0, 0), null, default, V3.Zero, V3.Zero, 1e6, 100, null, out string aSub, true);
                 Check(aSub == "the last point: it stops there", "autopilot cues: no pick asked for (" + aSub + ")");
             }

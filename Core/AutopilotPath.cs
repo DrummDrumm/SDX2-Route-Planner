@@ -17,11 +17,13 @@ public static class AutopilotPath
 
     /// <summary>
     /// The route from the ship through the points still ahead. next: the point being flown to, from 0. fullAccel: the
-    /// ship's full thrust (m/s²); shipTop: its top speed (0: not known). Null with nothing ahead or no thrust known.
+    /// ship's full thrust (m/s²); shipTop: its top speed (0: not known). With no thrust known the legs have
+    /// no burn plan (their time is from the speed now), so the HUD line still shows. Null with no list.
     /// </summary>
     public static RoutePath Make(FlightList.Read list, int next, V3 ship, V3 vel, double fullAccel, double shipTop)
     {
-        if (list == null || list.Points.Count == 0 || fullAccel <= 0.01) return null;
+        if (list == null || list.Points.Count == 0) return null;
+        fullAccel = Math.Max(0, fullAccel);
         var pts = list.Points;
         int last = pts.Count - 1;
         next = Math.Max(0, Math.Min(next, last));
