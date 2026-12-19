@@ -178,27 +178,33 @@ void Tags()
 }
 
 // Custom Data set out so the place for the flight list is plain: the Flight List tag first with a note under it,
-// then the list, then the other sections as they were. What an older version left behind ([SDX2 Route],
+// then the list, then the other sections as they were, blank lines and all (they can be other scripts'). What an older version left behind ([SDX2 Route],
 // [SDX2 Autopilot]) is taken out. Done when the tags are set: the first run, or after the block is renamed.
-const string PasteNote = "# Paste the flight list under this line, then run this block with the argument: go";
+public const string PasteNote = "# Paste the flight list under this line, then run this block with the argument: go";
 void Layout()
 {
-    var list = new StringBuilder(); var rest = new StringBuilder();
+    var was = Me.CustomData ?? "";
+    var cd = Arrange(was, ListHeader);
+    if (cd != was) Me.CustomData = cd;
+}
+
+public static string Arrange(string cd, string header) // public: the sim checks call it
+{
+    var list = new StringBuilder(); var rest = new List<string>();
     int sec = 0; // 0 the list (the top, or under its tag), 1 taken out, 2 another section
-    foreach (var raw in (Me.CustomData ?? "").Replace("\r\n", "\n").Split('\n'))
+    foreach (var raw in cd.Replace("\r\n", "\n").Split('\n'))
     {
         string t = raw.Trim();
         if (t.StartsWith("[") && t.EndsWith("]"))
         {
-            sec = t == ListHeader ? 0 : t == "[SDX2 Route]" || t == "[SDX2 Autopilot]" ? 1 : 2;
-            if (sec == 2) rest.Append('\n').Append(t).Append('\n');
+            sec = t == header ? 0 : t == "[SDX2 Route]" || t == "[SDX2 Autopilot]" ? 1 : 2;
+            if (sec == 2) rest.Add(raw);
             continue;
         }
-        if (t.Length == 0 || t == PasteNote) continue;
-        if (sec == 0) list.Append(raw).Append('\n'); else if (sec == 2) rest.Append(raw).Append('\n');
+        if (sec == 2) rest.Add(raw);
+        else if (sec == 0 && t.Length > 0 && t != PasteNote) list.Append(raw).Append('\n');
     }
-    string cd = ListHeader + "\n" + PasteNote + "\n" + list + rest;
-    if (cd != Me.CustomData) Me.CustomData = cd;
+    return header + "\n" + PasteNote + "\n" + list + (rest.Count > 0 ? "\n" + string.Join("\n", rest) : "");
 }
 
 // why there is no flight list to fly: nothing there, or a list made for another script
@@ -429,6 +435,9 @@ void ReadSettings(string cd)
 
 bool Blocks()
 {
+    // the thrusters it was burning with are let go before they are looked up again: one may no longer be a drive.
+    // No other thruster's override is touched: the pilot or another script may have set it
+    foreach (var t in drives) if (t.ThrustOverridePercentage > 0) t.ThrustOverridePercentage = 0f;
     controllers.Clear(); gyros.Clear(); thrusters.Clear(); drives.Clear(); tanks.Clear();
     // the drives' water: SDX2's water tanks and vanilla hydrogen tanks
     GridTerminalSystem.GetBlocksOfType(tanks, b => b.IsSameConstructAs(Me) && b.IsFunctional && (b.BlockDefinition.SubtypeId.Contains("Water") || b.BlockDefinition.SubtypeId.Contains("Hydrogen")));
@@ -462,7 +471,6 @@ bool Blocks()
     // fusion drives alone push the ship (RCS stays free); with none, every thruster the strongest way
     foreach (var t in thrusters)
         if (t.Orientation.Forward == best && (!anyDrive || t.BlockDefinition.SubtypeId.StartsWith("sdx_drive"))) drives.Add(t);
-        else if (anyDrive && t.Orientation.Forward == best && t.ThrustOverridePercentage > 0) t.ThrustOverridePercentage = 0f; // left by an older version
     // hull size along the drives and across them: which way it should flip faster, until it has seen both
     var o = drives[0].Orientation; var ext = Me.CubeGrid.Max - Me.CubeGrid.Min + Vector3I.One;
     settings.SizeFwd = Size(ext, o.Forward); settings.SizeUp = Size(ext, o.Up); settings.SizeLeft = Size(ext, o.Left);
@@ -969,32 +977,38 @@ void WriteStatus()
 public static string Drop(string cd, string header) // public: the sim checks call it
 {
     if (cd.IndexOf(header) < 0) return null;
-    var sb = new StringBuilder(); bool inside = false, found = false;
+    var keep = new List<string>(); bool inside = false, found = false;
     foreach (var line in cd.Replace("\r\n", "\n").Split('\n'))
     {
         var t = line.Trim();
-        if (t.StartsWith("[") && t.EndsWith("]")) { inside = t == header; found |= inside; if (inside) continue; }
-        if (!inside) sb.Append(line).Append('\n');
+        if (t.StartsWith("[") && t.EndsWith("]")) { inside = t == header; found |= inside; }
+        if (!inside) keep.Add(line);
     }
-    return found ? sb.ToString().TrimEnd('\n') + "\n" : null;
+    if (!found) return null;
+    return string.Join("\n", keep) + (inside && keep.Count > 0 ? "\n" : ""); // inside: it was the last section
 }
 
-static string Merge(string cd, string section, string header)
+// Custom Data with the section under header set to section (added at the end when it has none). The other sections
+// keep every line, blank ones too: they can be other scripts'
+public static string Merge(string cd, string section, string header) // public: the sim checks call it
 {
-    var sb = new StringBuilder(); bool inside = false, written = false;
+    section = section.TrimEnd('\n');
+    var keep = new List<string>(); bool inside = false, written = false;
     foreach (var line in cd.Replace("\r\n", "\n").Split('\n'))
     {
         var t = line.Trim();
         if (t.StartsWith("[") && t.EndsWith("]"))
         {
+            if (inside) keep.Add(""); // a blank line between this section and the next
             inside = t == header;
-            if (inside) { sb.Append(section).Append('\n'); written = true; continue; }
+            if (inside) { keep.Add(section); written = true; continue; }
         }
-        if (!inside) sb.Append(line).Append('\n');
+        if (!inside) keep.Add(line);
     }
-    var res = sb.ToString().TrimEnd('\n');
-    if (!written) res = (res.Length > 0 ? res + "\n\n" : "") + section;
-    return res.TrimEnd('\n') + "\n";
+    var res = string.Join("\n", keep);
+    if (written) return inside ? res + "\n" : res;
+    if (res.Length > 0) res += res.EndsWith("\n\n") ? "" : res.EndsWith("\n") ? "\n" : "\n\n";
+    return res + section + "\n";
 }
 
 // ------------------------------------------------------------------ guidance (no game calls: tested off-line)

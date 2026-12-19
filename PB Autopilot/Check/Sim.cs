@@ -263,6 +263,19 @@ namespace PbCheck
                 Check(Program.Drop(withLog, "[Nav Log]") == "[Nav Flight List]\nGPS:A:1:2:3:\n\n[Nav Status]\nscript=Route Autopilot\n", "turn log off: the old log section is taken out, the rest kept as it was");
                 Check(Program.Drop(withLog.Replace("[Nav Log]", "[Other Log]"), "[Nav Log]") == null, "turn log off: another block's log section is left alone");
                 Check(Program.Drop("[Nav Flight List]\nGPS:A:1:2:3:\n[Nav Log]\n", "[Nav Log]") == "[Nav Flight List]\nGPS:A:1:2:3:\n", "turn log off: a log section at the end is taken out");
+                // another script's section keeps its blank lines, through every way the script writes Custom Data
+                string other = "[Radar]\nrange=5\n\n\n  note=a\n\n[Doors]\n\nauto=1\n\n\n";
+                string note = "[Nav Flight List]\n" + Program.PasteNote + "\n";
+                string laid = Program.Arrange("GPS:A:1:2:3:\n\n" + other, "[Nav Flight List]");
+                Check(laid == note + "GPS:A:1:2:3:\n\n" + other, "Custom Data: set out with the list first, other scripts' blank lines kept");
+                Check(Program.Arrange(laid, "[Nav Flight List]") == laid, "Custom Data: set out again, nothing changes");
+                Check(Program.Arrange(other + "[Nav Flight List]\nGPS:A:1:2:3:\n", "[Nav Flight List]") == note + "GPS:A:1:2:3:\n\n" + other.TrimEnd('\n') + "\n\n", "Custom Data: a list below other sections is moved up, those sections kept");
+                Check(Program.Arrange("", "[Nav Flight List]") == note && Program.Arrange("[SDX2 Route]\nold\n" + other, "[Nav Flight List]") == note + "\n" + other, "Custom Data: empty gets the tag; an older version's section is taken out");
+                string st1 = Program.Merge(laid, "[Nav Status]\nstate=a", "[Nav Status]"), st2 = Program.Merge(st1, "[Nav Status]\nstate=b", "[Nav Status]");
+                Check(st1 == laid + "[Nav Status]\nstate=a\n" && st2 == laid + "[Nav Status]\nstate=b\n", "status: added at the end, then only its own lines change");
+                string mid = "[Nav Status]\nstate=a\n\n" + other, mid2 = Program.Merge(mid, "[Nav Status]\nstate=b\n", "[Nav Status]");
+                Check(mid2 == "[Nav Status]\nstate=b\n\n" + other && Program.Merge(mid2, "[Nav Status]\nstate=b\n", "[Nav Status]") == mid2, "status: above other sections, their blank lines kept and none added");
+                Check(Program.Drop("[Nav Log]\nx\n" + other, "[Nav Log]") == other, "turn log off: other sections' blank lines kept");
                 // a parabolic route's turn as the planner writes it: one through point at the corner, reached within the cut
                 // (78 km), so the turn burn's tip passes through the route's own point (1000 km, 300 km)
                 var tp = new List<Nav.Wp>(); double tt, tb, tk;

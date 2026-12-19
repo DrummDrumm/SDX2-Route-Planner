@@ -5,7 +5,7 @@ Published: Workshop item 3857092110, https://steamcommunity.com/sharedfiles/file
 The game publishes the script from its local scripts folder. Everything it needs is set out there already:
 
 `%AppData%\SpaceEngineers\IngameScripts\local\Protogen Systems - Route Autopilot\`
-- `Script.cs`: the short form, `Protogen Systems - Route Autopilot (paste this).cs` (61,471 characters; the editor's limit is 100,000)
+- `Script.cs`: the short form, `Protogen Systems - Route Autopilot (paste this).cs` (61,761 characters; the editor's limit is 100,000)
 - `thumb.png`: this folder's `thumb.png` (512 x 512)
 
 Steps, in game (any world with a programmable block):

@@ -34,25 +34,30 @@ if (i < lines.Length - 1) sb.Append('\n');
 if (changed) Me.CustomData = sb.ToString();
 Layout();
 }
-const string PasteNote = "# Paste the flight list under this line, then run this block with the argument: go";
+public const string PasteNote = "# Paste the flight list under this line, then run this block with the argument: go";
 void Layout()
 {
-var list = new StringBuilder(); var rest = new StringBuilder();
+var was = Me.CustomData ?? "";
+var cd = Arrange(was, ListHeader);
+if (cd != was) Me.CustomData = cd;
+}
+public static string Arrange(string cd, string header) // public: the sim checks call it
+{
+var list = new StringBuilder(); var rest = new List<string>();
 int sec = 0; // 0 the list (the top, or under its tag), 1 taken out, 2 another section
-foreach (var raw in (Me.CustomData ?? "").Replace("\r\n", "\n").Split('\n'))
+foreach (var raw in cd.Replace("\r\n", "\n").Split('\n'))
 {
 string t = raw.Trim();
 if (t.StartsWith("[") && t.EndsWith("]"))
 {
-sec = t == ListHeader ? 0 : t == "[SDX2 Route]" || t == "[SDX2 Autopilot]" ? 1 : 2;
-if (sec == 2) rest.Append('\n').Append(t).Append('\n');
+sec = t == header ? 0 : t == "[SDX2 Route]" || t == "[SDX2 Autopilot]" ? 1 : 2;
+if (sec == 2) rest.Add(raw);
 continue;
 }
-if (t.Length == 0 || t == PasteNote) continue;
-if (sec == 0) list.Append(raw).Append('\n'); else if (sec == 2) rest.Append(raw).Append('\n');
+if (sec == 2) rest.Add(raw);
+else if (sec == 0 && t.Length > 0 && t != PasteNote) list.Append(raw).Append('\n');
 }
-string cd = ListHeader + "\n" + PasteNote + "\n" + list + rest;
-if (cd != Me.CustomData) Me.CustomData = cd;
+return header + "\n" + PasteNote + "\n" + list + (rest.Count > 0 ? "\n" + string.Join("\n", rest) : "");
 }
 string NoList(string cd)
 {
@@ -248,6 +253,7 @@ else if (k == "LowWater") lowWater = v != 0;
 }
 bool Blocks()
 {
+foreach (var t in drives) if (t.ThrustOverridePercentage > 0) t.ThrustOverridePercentage = 0f;
 controllers.Clear(); gyros.Clear(); thrusters.Clear(); drives.Clear(); tanks.Clear();
 GridTerminalSystem.GetBlocksOfType(tanks, b => b.IsSameConstructAs(Me) && b.IsFunctional && (b.BlockDefinition.SubtypeId.Contains("Water") || b.BlockDefinition.SubtypeId.Contains("Hydrogen")));
 GridTerminalSystem.GetBlocksOfType(controllers, b => b.IsSameConstructAs(Me) && b.IsFunctional && b.CanControlShip);
@@ -277,7 +283,6 @@ var best = Base6Directions.Direction.Forward; double bestThrust = -1;
 foreach (var kv in sum) if (kv.Value > bestThrust) { bestThrust = kv.Value; best = kv.Key; }
 foreach (var t in thrusters)
 if (t.Orientation.Forward == best && (!anyDrive || t.BlockDefinition.SubtypeId.StartsWith("sdx_drive"))) drives.Add(t);
-else if (anyDrive && t.Orientation.Forward == best && t.ThrustOverridePercentage > 0) t.ThrustOverridePercentage = 0f; // left by an older version
 var o = drives[0].Orientation; var ext = Me.CubeGrid.Max - Me.CubeGrid.Min + Vector3I.One;
 settings.SizeFwd = Size(ext, o.Forward); settings.SizeUp = Size(ext, o.Up); settings.SizeLeft = Size(ext, o.Left);
 return true;
@@ -700,31 +705,35 @@ lastCd = Me.CustomData;
 public static string Drop(string cd, string header) // public: the sim checks call it
 {
 if (cd.IndexOf(header) < 0) return null;
-var sb = new StringBuilder(); bool inside = false, found = false;
+var keep = new List<string>(); bool inside = false, found = false;
 foreach (var line in cd.Replace("\r\n", "\n").Split('\n'))
 {
 var t = line.Trim();
-if (t.StartsWith("[") && t.EndsWith("]")) { inside = t == header; found |= inside; if (inside) continue; }
-if (!inside) sb.Append(line).Append('\n');
+if (t.StartsWith("[") && t.EndsWith("]")) { inside = t == header; found |= inside; }
+if (!inside) keep.Add(line);
 }
-return found ? sb.ToString().TrimEnd('\n') + "\n" : null;
+if (!found) return null;
+return string.Join("\n", keep) + (inside && keep.Count > 0 ? "\n" : ""); // inside: it was the last section
 }
-static string Merge(string cd, string section, string header)
+public static string Merge(string cd, string section, string header) // public: the sim checks call it
 {
-var sb = new StringBuilder(); bool inside = false, written = false;
+section = section.TrimEnd('\n');
+var keep = new List<string>(); bool inside = false, written = false;
 foreach (var line in cd.Replace("\r\n", "\n").Split('\n'))
 {
 var t = line.Trim();
 if (t.StartsWith("[") && t.EndsWith("]"))
 {
+if (inside) keep.Add(""); // a blank line between this section and the next
 inside = t == header;
-if (inside) { sb.Append(section).Append('\n'); written = true; continue; }
+if (inside) { keep.Add(section); written = true; continue; }
 }
-if (!inside) sb.Append(line).Append('\n');
+if (!inside) keep.Add(line);
 }
-var res = sb.ToString().TrimEnd('\n');
-if (!written) res = (res.Length > 0 ? res + "\n\n" : "") + section;
-return res.TrimEnd('\n') + "\n";
+var res = string.Join("\n", keep);
+if (written) return inside ? res + "\n" : res;
+if (res.Length > 0) res += res.EndsWith("\n\n") ? "" : res.EndsWith("\n") ? "\n" : "\n\n";
+return res + section + "\n";
 }
 public static class Nav
 {
