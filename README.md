@@ -255,7 +255,8 @@ there), including the two example lists the planner's tests write to `previews/`
 - **Route Autopilot script:** on the Steam Workshop as [Protogen Systems - Route Autopilot](https://steamcommunity.com/sharedfiles/filedetails/?id=3857092110), or paste
   `PB Autopilot/Protogen Systems - Route Autopilot (paste this).cs` into a programmable block yourself. On SDX2,
   scripts need script access from the server's support first.
-- **Bugs and questions:** open an issue on this repository, with what you did, what you saw and the game's log
+- **Bugs, questions and feature requests:** join the [Protogen Systems Discord](https://discord.gg/7385kKGj8T), or open an
+  [issue on GitHub](https://github.com/DrummDrumm/SDX2-Route-Planner/issues). For a bug, say what you did and what you saw, and add the game's log
   if you can (`%AppData%\SpaceEngineers\SpaceEngineers_*.log`, the lines starting with `SDX2_RoutePlanner:`).
 
 ## Disclaimer
