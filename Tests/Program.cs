@@ -50,6 +50,56 @@ internal static class Program
         return list;
     }
 
+    private static void ShipFilePurge()
+    {
+        string dir = System.IO.Path.Combine(System.IO.Path.GetTempPath(), "routeplanner-shipfiles-" + Guid.NewGuid().ToString("N"));
+        System.IO.Directory.CreateDirectory(System.IO.Path.Combine(dir, "sub"));
+        var now = new DateTime(2026, 12, 10, 12, 0, 0, DateTimeKind.Utc);
+        string F(string name, int daysAgo)
+        {
+            string p = System.IO.Path.Combine(dir, name);
+            System.IO.File.WriteAllText(p, "x");
+            System.IO.File.SetLastWriteTimeUtc(p, now.AddDays(-daysAgo));
+            return p;
+        }
+        string old = F("Old Ship.ini", 31), recent = F("Recent.ini", 29), revived = F("Revived.ini", 90), other = F("notes.txt", 400), deep = F(System.IO.Path.Combine("sub", "Deep.ini"), 400);
+        ShipFiles.Touch(revived, now);
+        int n = ShipFiles.Purge(dir);
+        Check(n == 1 && !System.IO.File.Exists(old), "ship files: one not used for 30 days is removed");
+        Check(System.IO.File.Exists(recent) && System.IO.File.Exists(revived), "ship files: a recent one, and an old one taken up again, are kept");
+        Check(System.IO.File.Exists(other) && System.IO.File.Exists(deep), "ship files: other file types and subfolders are left alone");
+        Check(ShipFiles.Purge(System.IO.Path.Combine(dir, "missing")) == 0 && ShipFiles.Purge(null) == 0 && ShipFiles.Purge(dir, 0) == 0, "ship files: no folder or no limit removes nothing");
+        // time away from the game doesn't count: ages are measured against the newest file, not today
+        System.IO.File.Delete(recent); System.IO.File.Delete(revived);
+        string daily = F("Daily.ini", 400), week = F("Week Before.ini", 407), stale = F("Stale.ini", 431);
+        Check(ShipFiles.Purge(dir) == 1 && System.IO.File.Exists(daily) && System.IO.File.Exists(week) && !System.IO.File.Exists(stale),
+            "ship files: after a long break only what was stale before it is removed");
+        System.IO.File.Delete(week);
+        Check(ShipFiles.Purge(dir) == 0 && System.IO.File.Exists(daily), "ship files: a lone file is never removed, however old");
+        try { System.IO.Directory.Delete(dir, true); } catch { }
+    }
+
+    private static void SettingsFile()
+    {
+        string f = Path.Combine(Path.GetTempPath(), "routeplanner-settings-" + Guid.NewGuid().ToString("N") + ".ini");
+        File.WriteAllText(f, "HudX=NaN\nHudY=Infinity\nHudSize=NaN\nApMaxSpeed=NaN\nApThrustPct=NaN\nPlanX=NaN\nPreviewSize=-Infinity\nFlightCues=False\n");
+        var s = MapSettings.Load(f); var d = new MapSettings();
+        Check(s.HudX == 0.5f && s.HudY == 0.05f && s.HudSize == 1f && s.Limits.MaxSpeed == 0 && s.Limits.ThrustPct == 100 && s.PlanX == -1 && s.PreviewSize == 1f && !s.FlightCues, "settings: NaN and infinity read as the defaults, the rest as written");
+        s.HudX = 0.25f; s.Save(f);
+        Check(MapSettings.Load(f).HudX == 0.25f && !File.Exists(f + ".tmp"), "settings: saved over the old file, no temporary file left");
+        // held open by something that lets it be written but not swapped: still saved
+        using (new FileStream(f, FileMode.Open, FileAccess.Read, FileShare.ReadWrite)) { s.HudX = 0.75f; s.Save(f); }
+        Check(MapSettings.Load(f).HudX == 0.75f && !File.Exists(f + ".tmp"), "settings: saved while another program reads the file");
+        File.Delete(f);
+        s.Save(f); Check(MapSettings.Load(f).HudX == 0.75f, "settings: a new file is made"); File.Delete(f);
+        // a plan for the cues: the same flight, without the border and hazard search
+        V3 a = SystemData.FindWorld("Earth").Pos + new V3(3e5, 0, 0), b = SystemData.FindWorld("Mars").Pos;
+        var full = RoutePlan.Make("M", a, b, new V3(10, 500, -20), 20, 20000); var cue = RoutePlan.Make("M", a, b, new V3(10, 500, -20), 20, 20000, cue: true);
+        Check(full.Crossings.Count > 0 && cue.Crossings.Count == 0 && cue.Hazards.Count == 0 && cue.Eta == full.Eta && cue.FlipAt == full.FlipAt && cue.CoastAt == full.CoastAt && cue.ExitSpeed == full.ExitSpeed && cue.ClosingSpeed == full.ClosingSpeed, "cue plan: the same burn plan, no border search");
+        double Time(bool c) { var w = System.Diagnostics.Stopwatch.StartNew(); for (int k = 0; k < 2000; k++) RoutePlan.Make("M", a, b, V3.Zero, 20, 20000, cue: c); return w.Elapsed.TotalMilliseconds / 2000; }
+        Time(false); Time(true); Console.WriteLine("plan: " + Time(false).ToString("0.0000") + " ms, for a cue " + Time(true).ToString("0.0000") + " ms");
+    }
+
     private static int Main(string[] args)
     {
         string root = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "..", "..", "..", ".."));
@@ -57,6 +107,8 @@ internal static class Program
         Directory.CreateDirectory(outDir);
         SystemData.SetKnownStations(TestStations()); // the plugin has none built in: these stand in for a player's GPS points
 
+        ShipFilePurge();
+        SettingsFile();
         Sectors();
         Burns();
         Crossings();
@@ -439,35 +491,6 @@ internal static class Program
                 var ws = RouteExport.StopNear(w.Pos + dir * 3843e3, w.Pos, 100e3, out var wpWhy, 3000);
                 Check(wpWhy != "station" && V3.Distance(ws, w.Pos) > DetourPlanner.Top(w) && (ws - w.Pos).Normalized.Dot(dir) > 0.999,
                       w.Name + " itself picked" + (near != null ? " (" + near.Name + " is near)" : "") + ": stops over its hills on your side (" + Km(V3.Distance(ws, w.Pos)) + " from its centre, " + wpWhy + ")");
-            }
-            // two ships sent to one place don't get one stop: the second and third stop beside it (three flew into each
-            // other at one station's stop, 2026-11-20)
-            {
-                var tycho = Array.Find(SystemData.Stations, x => x.Name == "Tycho Station");
-                V3 sFrom = tycho.Pos + new V3(400e3, 20e3, -90e3);
-                var sPath = RoutePath.Make(tycho.Name, sFrom, tycho.Pos, V3.Zero, 10, 50000, new List<Waypoint>(), 0, 100e3, 10);
-                var sHad = RouteExport.Taken;
-                try
-                {
-                    RouteExport.Taken = null;
-                    var s0 = RouteExport.StopPoint(sPath, out _, out double a0);
-                    RouteExport.Taken = new List<(V3, double)> { (s0 + new V3(900, 0, 0), 0) };
-                    Check(a0 == 0 && V3.Distance(RouteExport.StopPoint(sPath, out _), s0) < 1e-6, "stops: nobody else there, or only 900 m off: the stop itself");
-                    RouteExport.Taken = new List<(V3, double)> { (s0 + new V3(30, -20, 10), 0) };
-                    var s1 = RouteExport.StopPoint(sPath, out var w1, out double a1);
-                    Check(w1 == "station" && Near(a1, RouteExport.StopSpacing, 1e-6) && Math.Abs((s1 - s0).Dot((s0 - tycho.Pos).Normalized)) < 1e-6 && V3.Distance(s1, tycho.Pos) > RouteExport.Offset,
-                          "stops: another ship's route stops there: 500 m to the side, no nearer the station");
-                    RouteExport.Taken = new List<(V3, double)> { (s0, 0), (s1, 0) };
-                    var s2 = RouteExport.StopPoint(sPath, out _);
-                    Check(V3.Distance(s2, s0) >= RouteExport.StopSpacing - 1e-6 && V3.Distance(s2, s1) >= RouteExport.StopSpacing * 0.8, "stops: a third ship takes the next place");
-                    Check(RouteExport.Build(sPath, 5).Contains("wp=" + s2.X.ToString("0.##", System.Globalization.CultureInfo.InvariantCulture)), "stops: the place beside is what the autopilot is sent");
-                    RouteExport.Taken = new List<(V3, double)> { (s0 + new V3(0, 100, 0), 600) };
-                    var s3 = RouteExport.StopPoint(sPath, out _);
-                    Check(V3.Distance(s3, s0 + new V3(0, 100, 0)) >= 600 + RouteExport.StopSpacing * 0.8, "stops: a big ship at rest there is kept clear of by its size");
-                    Check(PlanPanel.InfoRows(sPath, null).Exists(r => r.Label == "Moved" && r.Value.StartsWith("another ship stops there")), "stops: the confirmation says the stop was moved");
-                    RouteExport.Taken = null;
-                }
-                finally { RouteExport.Taken = sHad; }
             }
             // Hygeia Station sits inside Hygeia (under its listed radius): from the far side, round over it, down from above
             {

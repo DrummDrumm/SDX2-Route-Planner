@@ -81,6 +81,6 @@ public static class MapHelp
             "- The route isn't on the System Map: that plugin isn't loaded, or its version doesn't draw planner routes yet.\n" +
             "- A station is missing: discover it in game, or add its GPS point, named region.place.STN, to your GPS list.\n" +
             "- A key does something else too: it is also one of the game's controls (it shows (!) on the Keys tab); rebind it.\n" +
-            "- The settings file is Storage\\SDX2_RoutePlanner.ini in the game's AppData folder; ships' own settings are in Storage\\SDX2_RoutePlanner_Ships."),
+            "- The settings file is Storage\\SDX2_RoutePlanner.ini in the game's AppData folder; ships' own settings are in Storage\\SDX2_RoutePlanner_Ships. One not used for 30 days is removed (counted back from the ship you used last); that ship then starts from the set for all ships."),
     };
 }

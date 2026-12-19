@@ -175,7 +175,6 @@ public sealed class MapSettings
                     case "Gps": s.Options.Gps = B(v, true); break;
                     case "Labels": s.Options.Labels = B(v, true); break;
                     case "Moons": s.Options.Moons = B(v, true); break;
-                    case "ShipRoutes": s.Options.Routes = B(v, true); break;
                     default:
                         // Palette.<theme>=<theme>; Color.<theme>.<slot>=#RRGGBB
                         if (k.StartsWith("Palette.", StringComparison.OrdinalIgnoreCase)
@@ -232,13 +231,13 @@ public sealed class MapSettings
         L("ApBrakePct", Limits.BrakePct);
         L("Yaw", Yaw); L("Pitch", Pitch);
         L("Grid", Options.Grid); L("Orbits", Options.Orbits); L("Sectors", Options.Sectors); L("Stations", Options.Stations);
-        L("Gps", Options.Gps); L("Labels", Options.Labels); L("Moons", Options.Moons); L("ShipRoutes", Options.Routes);
+        L("Gps", Options.Gps); L("Labels", Options.Labels); L("Moons", Options.Moons);
         L("ThemeNames", 2);
         foreach (var kv in Palettes) L("Palette." + kv.Key, kv.Value);
         foreach (var th in Colors)
             foreach (var kv in th.Value) L("Color." + th.Key + "." + kv.Key, MapTheme.Hex(MapColor.Rgb(kv.Value)));
         Directory.CreateDirectory(Path.GetDirectoryName(path));
-        File.WriteAllText(path, sb.ToString());
+        SafeFile.Write(path, sb.ToString());
     }
 
     /// <summary>The grid choice nearest to <paramref name="km"/> (by ratio).</summary>
@@ -251,5 +250,6 @@ public sealed class MapSettings
     }
 
     private static bool B(string v, bool def) => bool.TryParse(v, out var b) ? b : def;
-    private static double D(string v, double def) => double.TryParse(v, NumberStyles.Float, CultureInfo.InvariantCulture, out var d) ? d : def;
+    /// <summary>The number, or the default for anything that isn't one ("NaN" and infinity too).</summary>
+    private static double D(string v, double def) => double.TryParse(v, NumberStyles.Float, CultureInfo.InvariantCulture, out var d) && !double.IsNaN(d) && !double.IsInfinity(d) ? d : def;
 }

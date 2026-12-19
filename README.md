@@ -38,7 +38,8 @@ Built to sit inside SDX2's client-plugin rules and PluginHub's review points:
 - **Asteroids:** not looked for at all. Flip and Burn's own warning is untouched.
 - **Gravity:** only where your ship is.
 - **Saved to disk:** your settings, and the size and gravity well of each planet your game has loaded, so routes
-  go round them from then on. Nothing else; the game's own log gets only short status and error lines.
+  go round them from then on. A ship's own settings file not used for 30 days (counted back from the ship you used
+  last) is removed. Nothing else; the game's own log gets only short status and error lines.
 - **Off in admin mode and spectator; view-only when AFK.**
 - **No network calls, no bundled binaries, no changes to game or mod files.**
 

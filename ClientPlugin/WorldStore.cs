@@ -76,7 +76,7 @@ internal static class WorldStore
                 sb.Append('\n');
             }
             Directory.CreateDirectory(Path.GetDirectoryName(FilePath));
-            File.WriteAllText(FilePath, sb.ToString());
+            SafeFile.Write(FilePath, sb.ToString());
         }
         catch (Exception e) { Plugin.LogThrottled("can't store the worlds: " + e.Message); }
     }

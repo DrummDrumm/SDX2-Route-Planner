@@ -96,9 +96,9 @@ public sealed class RoutePlan
     public V3 FlipPoint => PointAt(FlipAt);
     public V3 CoastPoint => PointAt(CoastAt);
 
-    public static RoutePlan Make(string name, V3 start, V3 target, V3 velocity, double maxAccel, double maxSpeed = DefaultMaxSpeed, double clearance = DefaultClearance, double brakeAccel = 0, IList<V3> through = null, double endSpeed = 0, IList<LegCaps> segCaps = null)
+    public static RoutePlan Make(string name, V3 start, V3 target, V3 velocity, double maxAccel, double maxSpeed = DefaultMaxSpeed, double clearance = DefaultClearance, double brakeAccel = 0, IList<V3> through = null, double endSpeed = 0, IList<LegCaps> segCaps = null, bool cue = false)
     {
-        var p = new RoutePlan { TargetName = name, Start = start, Target = target, Velocity = velocity, MaxAccel = maxAccel, BrakeAccel = brakeAccel, MaxSpeed = maxSpeed > 0 ? maxSpeed : DefaultMaxSpeed, Clearance = clearance, Through = through, EndSpeed = endSpeed };
+        var p = new RoutePlan { forCue = cue, TargetName = name, Start = start, Target = target, Velocity = velocity, MaxAccel = maxAccel, BrakeAccel = brakeAccel, MaxSpeed = maxSpeed > 0 ? maxSpeed : DefaultMaxSpeed, Clearance = clearance, Through = through, EndSpeed = endSpeed };
         if (segCaps != null && through != null && segCaps.Count == through.Count + 1)
         {
             bool same = true;
@@ -109,6 +109,9 @@ public sealed class RoutePlan
         p.Solve();
         return p;
     }
+
+    /// <summary>Made every frame for the flight cues: borders and worlds in the way aren't looked for (the cues show neither).</summary>
+    private bool forCue;
 
     public void Solve()
     {
@@ -149,6 +152,7 @@ public sealed class RoutePlan
         TargetSector = SystemData.SectorAt(Target);
         StationAtTarget = SystemData.StationNear(Target, 200e3);
         SolveBurn();
+        if (forCue) return;
         FindCrossings();
         FindHazards();
     }

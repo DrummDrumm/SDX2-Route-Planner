@@ -47,7 +47,7 @@ public static class AutopilotPath
                 end = RouteCurve.TurnSpeed(from, q.Pos, pts[i + 1].Pos, Math.Min(c.Accel, cn.Accel), Reach(q), Math.Min(c.Top, cn.Top));
                 if (q.Speed > 0) end = Math.Min(end, q.Speed);
             }
-            var leg = RoutePlan.Make(NameOf(pts, i), from, q.Pos, v, c.Accel, c.Top, 0, c.Brake, null, end);
+            var leg = RoutePlan.Make(NameOf(pts, i), from, q.Pos, v, c.Accel, c.Top, 0, c.Brake, null, end, cue: true);
             p.Legs.Add(leg); p.Distance += leg.Distance; eta += leg.Eta;
             from = q.Pos;
             if (i < last) v = (pts[i + 1].Pos - q.Pos).Normalized * leg.ExitSpeed;

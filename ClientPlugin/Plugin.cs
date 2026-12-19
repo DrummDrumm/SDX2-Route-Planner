@@ -30,13 +30,15 @@ public class Plugin : IPlugin
     private static double nextShipCheck;
     private static string SettingsPath => PerShip && SettingsShip != null ? ShipPath(SettingsShip) : GlobalPath;
 
+    private static string ShipsDir => Path.Combine(MyFileSystem.UserDataPath ?? "", "Storage", "SDX2_RoutePlanner_Ships");
+
     private static string ShipPath(string ship)
     {
         var sb = new System.Text.StringBuilder();
         var bad = Path.GetInvalidFileNameChars();
         foreach (char ch in ship.Trim()) sb.Append(Array.IndexOf(bad, ch) >= 0 || ch == '.' ? '_' : ch);
         string name = sb.Length == 0 ? "ship" : sb.Length > 80 ? sb.ToString(0, 80) : sb.ToString();
-        return Path.Combine(MyFileSystem.UserDataPath ?? "", "Storage", "SDX2_RoutePlanner_Ships", name + ".ini");
+        return Path.Combine(ShipsDir, name + ".ini");
     }
 
     /// <summary>Once a second: seated in a ship other than the one whose settings are in use, take up that ship's.</summary>
@@ -52,6 +54,7 @@ public class Plugin : IPlugin
         SettingsShip = name;
         string path = ShipPath(name);
         bool own = File.Exists(path);
+        if (own) ShipFiles.Touch(path, DateTime.UtcNow); // in use: keeps it from the 30-day clear-out
         var s = MapSettings.Load(own ? path : GlobalPath);
         s.PerShip = true; s.PreviewFollow = was.PreviewFollow;
         Settings = s;
@@ -86,6 +89,9 @@ public class Plugin : IPlugin
     {
         Settings = MapSettings.Load(GlobalPath);
         PerShip = Settings.PerShip;
+        // only while each ship has its own settings: with one set for all ships the files aren't in use, and stay as they are
+        int purged = PerShip ? ShipFiles.Purge(ShipsDir) : 0;
+        if (purged > 0) Log("settings: removed " + purged + " ship settings file(s) last used " + ShipFiles.UnusedDays + " days or more before the most recently used ship");
         Settings.ApplyLook();
         SidePreview.ApplySettings(Settings);
         HudAreas.Load();

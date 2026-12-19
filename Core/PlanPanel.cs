@@ -93,7 +93,7 @@ public static class PlanPanel
 
         // where it goes and where it stops
         l.Add(new InfoRow("To", fin.TargetSector.Dx + " " + fin.TargetSector.Name + (fin.StationAtTarget != null ? "  (" + Names.Short(fin.StationAtTarget.Name) + ")" : ""), T.Text));
-        var stopAt = RouteExport.StopPoint(p, out var why, out double aside);
+        var stopAt = RouteExport.StopPoint(p, out var why);
         double above = V3.Distance(stopAt, p.Target);
         var station = SystemData.StationNear(p.Target, RouteExport.StationRange);
         var under = why == "station" ? RouteExport.WorldUnder(p.Target, p.Clearance) : null;
@@ -106,7 +106,6 @@ public static class PlanPanel
             : why == "offset" ? Fmt.Dist(above) + " short of the point"
             : "on the point";
         l.Add(new InfoRow("Stops", stop, T.Text));
-        if (aside > 1) l.Add(new InfoRow("Moved", "another ship stops there: yours stops " + Fmt.Dist(aside) + " to the side", T.Text));
         if (det > 0 || user > 0)
             l.Add(new InfoRow("Via", (user > 0 ? user + (user == 1 ? " waypoint" : " waypoints") : "") + (user > 0 && det > 0 ? ", " : "") + (det > 0 ? det + (det == 1 ? " detour" : " detours") : ""), T.Detour));
         if (ahead > 0)

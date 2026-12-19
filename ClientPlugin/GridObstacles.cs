@@ -11,8 +11,6 @@ namespace SDX2_RoutePlanner;
 /// </summary>
 internal static class GridObstacles
 {
-    /// <summary>Kept this far outside a grid's own size.</summary>
-    public const double Margin = 2000;
     /// <summary>Kept this far from a known station's centre (as far as a route to one stops short).</summary>
     public const double StationRadius = RouteExport.StationAvoid;
     private const double Interval = 3;
@@ -30,9 +28,6 @@ internal static class GridObstacles
         next = now + Interval;
         list.Clear();
         foreach (var s in SystemData.Stations) list.Add(SystemData.Obstacle(s.Name, s.Pos, StationRadius, station: true));
-        var taken = new List<(V3 Pos, double R)>();
         DetourPlanner.Merge(list);
-        // where a route's stop is moved aside: the stops of routes shared with you
-        RouteExport.Taken = taken;
     }
 }

@@ -173,7 +173,6 @@ internal static class SidePreview
     public static void Pause()
     {
         routePanel = adding = false;
-        FlipAndBurnLink.BlockSearch(false);
     }
 
     /// <summary>
@@ -183,7 +182,6 @@ internal static class SidePreview
     public static void ViewUpdate(double now)
     {
         cursorFree = false;
-        FlipAndBurnLink.BlockSearch(false);
         FillSnap(now);
         if (ShipChanged()) NewShip();
         if (now >= nextRoute)
@@ -268,12 +266,11 @@ internal static class SidePreview
         }
         if (Path == null) { routePanel = false; adding = false; }
 
-        if (OutOfCockpit) { FlipAndBurnLink.BlockSearch(false); return; }
+        if (OutOfCockpit) return;
         HandleKeys();
         HoldCursor(now);
         cursorFree = InGame && (navOpen || holding || RichHudCursor.Shown);
         ClaimCursor(now);
-        FlipAndBurnLink.BlockSearch(false);
     }
 
     private static bool holding; // the shared mouse cursor is up

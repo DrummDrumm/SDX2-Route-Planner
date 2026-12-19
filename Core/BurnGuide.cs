@@ -100,12 +100,12 @@ public static class BurnGuide
                 s.TurnLeft = (1 - prog) * 2 * t.Lead / v;
                 if (fullAccel > 0.01) s.TurnPct = Math.Max(1, Math.Min(100, v * v * t.SinHalf / t.Lead / fullAccel * 100));
             }
-            else { var c = leg.CapsOf(k); s.Real = RoutePlan.Make(s.TurnName, ship, t.Entry, vel, c.Accel, c.Top, leg.Clearance, c.Brake, null, t.Speed); }
+            else { var c = leg.CapsOf(k); s.Real = RoutePlan.Make(s.TurnName, ship, t.Entry, vel, c.Accel, c.Top, leg.Clearance, c.Brake, null, t.Speed, cue: true); }
             return s;
         }
         // past the last turn: straight on to where the leg ends (the stop, on the route's last leg)
         var end = HandLeg(path); var cl = leg.CapsOf(leg.Turns.Count);
-        return new Step { From = from, To = end.Target, Real = RoutePlan.Make(end.TargetName, ship, end.Target, vel, cl.Accel, cl.Top, leg.Clearance, cl.Brake, null, leg.EndSpeed) };
+        return new Step { From = from, To = end.Target, Real = RoutePlan.Make(end.TargetName, ship, end.Target, vel, cl.Accel, cl.Top, leg.Clearance, cl.Brake, null, leg.EndSpeed, cue: true) };
     }
 
     private static string PointName(RoutePath path, V3 at, RoutePlan leg)
@@ -138,7 +138,7 @@ public static class BurnGuide
         double u = Math.Max(0, vel.Dot(d) / dist);
         double pad = Math.Min(u * react, MaxPad * dist);
         double brake = (leg.BrakeAccel > 0.01 ? leg.BrakeAccel : leg.MaxAccel) * brakeShare;
-        return RoutePlan.Make(leg.TargetName, ship, leg.Target - d * (pad / dist), vel, leg.MaxAccel, leg.MaxSpeed, leg.Clearance, brake, null, leg.EndSpeed);
+        return RoutePlan.Make(leg.TargetName, ship, leg.Target - d * (pad / dist), vel, leg.MaxAccel, leg.MaxSpeed, leg.Clearance, brake, null, leg.EndSpeed, cue: true);
     }
 
     /// <summary>
