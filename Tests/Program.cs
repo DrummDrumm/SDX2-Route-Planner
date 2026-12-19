@@ -428,6 +428,18 @@ internal static class Program
                       && (at - vesta.Pos).Normalized.Dot((vs.Pos - vesta.Pos).Normalized) > Math.Cos(DetourPlanner.MaxLean),
                       "Vesta Station from far off: over the hills all the way (lowest " + Km(lowest) + "), then down from above it");
             }
+            // every world itself picked, with a station in its hills or not: the stop is over its hills, never at its centre
+            // (Vesta's own station is within 20 km of its centre: the route went to the centre, 2026-12-18)
+            foreach (var w in SystemData.Worlds)
+            {
+                if (w.IsStar || w.IsObstacle || w.IsField) continue;
+                var dir = new V3(0.35, 0.02, -0.94).Normalized;
+                var near = SystemData.StationNear(w.Pos, RouteExport.StationRange);
+                if (near != null && V3.Distance(near.Pos, w.Pos) < 100) continue;
+                var ws = RouteExport.StopNear(w.Pos + dir * 3843e3, w.Pos, 100e3, out var wpWhy, 3000);
+                Check(wpWhy != "station" && V3.Distance(ws, w.Pos) > DetourPlanner.Top(w) && (ws - w.Pos).Normalized.Dot(dir) > 0.999,
+                      w.Name + " itself picked" + (near != null ? " (" + near.Name + " is near)" : "") + ": stops over its hills on your side (" + Km(V3.Distance(ws, w.Pos)) + " from its centre, " + wpWhy + ")");
+            }
             // two ships sent to one place don't get one stop: the second and third stop beside it (three flew into each
             // other at one station's stop, 2026-11-20)
             {
@@ -898,7 +910,7 @@ internal static class Program
             Check(Cue(PlanPanel.CueRow.On, "OFF").ToggleCues, "Cues row: OFF switches the manual cues off");
             Check(Cue(PlanPanel.CueRow.Off, "MANUAL").ToggleCues, "Cues row: MANUAL switches them back on");
             Check(!Cue(PlanPanel.CueRow.On, "MANUAL").ToggleCues, "Cues row: MANUAL when already on changes nothing");
-            Check(!Cue(PlanPanel.CueRow.AutopilotFlying, "MANUAL (AP FLYING)").ToggleCues, "Cues row: says when the autopilot is flying, still on");
+            Check(!Cue(PlanPanel.CueRow.AutopilotFlying, "AUTOPILOT").ToggleCues, "Cues row: says when the autopilot is flying, still on");
         }
         Check(c.Find("COPY FOR " + "AUTOPILOT", 0).X < 0, "no autopilot copy in the panel");
         var gl = c.Find("COPY GPS LIST", 0);
@@ -1545,6 +1557,25 @@ internal static class Program
         }
         // flying by hand: the MANUAL line and the heads-up before a turn
         {
+            // the cues while the autopilot flies: for the list in its block
+            {
+                var rd = FlightList.Parse("top 20000\nburn 50\nbrake 80\nGPS:1 through 1850 within 2000 Rally:1000000:0:0:\nGPS:2 stop within 500 cap 800 Gate:1000000:1000000:0:\nGPS:3 stop within 500 Dock:3000000:1000000:0:\n");
+                var ap = AutopilotPath.Make(rd, 0, V3.Zero, V3.Zero, 100, 50000);
+                Check(rd.Error == null && ap.Legs.Count == 3 && ap.Waypoints.Count == 2 && ap.TargetName == "Dock" && ap.First.MaxAccel == 50 && ap.First.BrakeAccel == 80 && ap.First.MaxSpeed == 20000
+                    && ap.First.EndSpeed > 0 && ap.First.EndSpeed <= 1850 && ap.Legs[1].MaxSpeed == 800 && ap.Legs[1].EndSpeed == 0 && ap.Eta > 0, "autopilot cues: the list's speeds, thrust, cap and stops");
+                // a stop by a world is flown to as written: nothing more is taken off it
+                var vw = SystemData.FindWorld("Vesta"); var vAt = vw.Pos + new V3(15000, 0, 0);
+                var one = FlightList.Parse("GPS:1 stop within 500 Vesta:" + (vAt.X.ToString("R", System.Globalization.CultureInfo.InvariantCulture)) + ":" + vAt.Y.ToString("R", System.Globalization.CultureInfo.InvariantCulture) + ":" + vAt.Z.ToString("R", System.Globalization.CultureInfo.InvariantCulture) + ":\n");
+                var vp2 = AutopilotPath.Make(one, 0, vAt + new V3(1e6, 0, 0), V3.Zero, 100, 50000);
+                Check(V3.Distance(BurnGuide.HandLeg(vp2).Target, vAt) < 1, "autopilot cues: to the list's own stop, not short of it");
+                // half way and fast: braking as soon as the nose has come round, whatever the plan says; burning with it ahead
+                var mid = AutopilotPath.Make(FlightList.Parse("GPS:1 stop Far:10000000:0:0:\n"), 0, V3.Zero, new V3(5000, 0, 0), 100, 50000);
+                Check(AutopilotPath.PhaseOf(mid.First, V3.Zero, new V3(5000, 0, 0), new V3(1, 0, 0)) == BurnGuide.Phase.Burn && AutopilotPath.PhaseOf(mid.First, V3.Zero, new V3(5000, 0, 0), new V3(-1, 0, 0)) == BurnGuide.Phase.Brake, "autopilot cues: braking once it has flipped");
+                Check(AutopilotPath.Resting(rd, 2, new V3(3000000, 1000000, 100), new V3(1, 0, 0)) && !AutopilotPath.Resting(rd, 2, new V3(3000000, 1000000, 100), new V3(50, 0, 0)) && !AutopilotPath.Resting(rd, 0, new V3(1000000, 0, 0), V3.Zero), "autopilot cues: at rest at a stop, not at a through point");
+                Check(AutopilotPath.Make(rd, 0, V3.Zero, V3.Zero, 0, 0) == null && AutopilotPath.Make(null, 0, V3.Zero, V3.Zero, 1, 0) == null, "autopilot cues: none without thrust or a list");
+                ManualGuide.Text("Dock", 2, 3, "Dock", new V3(1e6, 0, 0), null, default, V3.Zero, V3.Zero, 1e6, 100, null, out string aSub, true);
+                Check(aSub == "the last point: it stops there", "autopilot cues: no pick asked for (" + aSub + ")");
+            }
             Check(Math.Abs(ManualGuide.TurnAngle(V3.Zero, new V3(100e3, 0, 0), new V3(100e3, 100e3, 0)) - 90) < 0.01, "manual: turn angle");
             Check(double.IsNaN(ManualGuide.TimeTo(V3.Zero, new V3(-500, 0, 0), new V3(100e3, 0, 0))), "manual: no time when moving away");
             string mt = ManualGuide.Text("Hygeia", 1, 3, "Waypoint 2", new V3(100e3, 0, 0), "Hygeia", new V3(100e3, 900e3, 0),

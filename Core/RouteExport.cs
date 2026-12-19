@@ -88,7 +88,7 @@ public static class RouteExport
     {
         if (offset >= 0) offset = Math.Max(MinOffset, offset);
         why = "point";
-        if (SystemData.StationNear(to, StationRange) is { } stn)
+        if (SystemData.StationNear(to, StationRange) is { } stn && !IsWorldPick(to, stn))
         {
             var d = to - from;
             var w = WorldUnder(to, clearance);
@@ -131,6 +131,19 @@ public static class RouteExport
         if (s <= at + 1) return ShortOf(from, to, offset, ref why);
         why = "surface";
         return best.Pos + (to - best.Pos).Normalized * s;
+    }
+
+    /// <summary>
+    /// The destination is a world itself (its centre), not the station near it: a small world has its station within
+    /// <see cref="StationRange"/> of its centre, and a stop worked out from that station was the centre (a ship flew into
+    /// Vesta, 2026-12-18). A station's own point, however deep in its world, is the station.
+    /// </summary>
+    private static bool IsWorldPick(V3 to, SystemData.Station near)
+    {
+        if (V3.Distance(to, near.Pos) < 100) return false;
+        foreach (var w in SystemData.Worlds)
+            if (!w.IsStar && !w.IsObstacle && !w.IsField && DetourPlanner.IsCore(w, to)) return true;
+        return false;
     }
 
     /// <summary>A point in open space: <paramref name="offset"/> short of it on your side (on it when that's off, or you're nearly there).</summary>

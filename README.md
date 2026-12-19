@@ -123,8 +123,10 @@ away, a ROUTE PLAN button in its place brings it back (with no route yet, it say
 map, the panel and its button are drawn in the map's own theme, and follow it when you switch themes there.
 
 The Route Plan's **Cues** row turns the manual flight cues on (MANUAL) or off: the HUD line naming the next point
-and the destination, and the nose and burn markers. While the Route Autopilot flies the ship they wait until you
-take the controls.
+and the destination, and the nose and burn markers. While the Route Autopilot flies the ship the same cues show
+what it is doing: the line is headed AUTOPILOT, and the points, speeds and thrust are those of the flight list in its block
+(also when that is not the route in the planner). Its flip is worked out from the script's default settings, so the
+countdown can be some seconds off. They go back to your own route when you take the controls.
 
 On a parabolic route (or a leg you bent) the cues fly it in stretches: straight to where the next turn starts,
 arriving at the turn's speed, then **TURN**: point the nose at the turn's mark and hold it there at the thrust shown

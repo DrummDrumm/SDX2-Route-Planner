@@ -269,7 +269,7 @@ internal sealed class SettingsScreen : MyGuiScreenBase
     {
         Column(leftL, leftC, top);
         Section("ROUTE");
-        Check("Flight cues", "With a route planned and Flip and Burn's list closed: a line saying which point you are flying to, and markers for your nose and where to point it to burn, coast or brake along the route.", s.FlightCues, v => s.FlightCues = v);
+        Check("Flight cues", "With a route planned and Flip and Burn's list closed: a line saying which point you are flying to, and markers for your nose and where to point it to burn, coast or brake along the route. While the Route Autopilot flies, the same for the list in its block.", s.FlightCues, v => s.FlightCues = v);
         Combo("Cue style", "Minimal: the nose marker, the aim mark and its label. Active: adds brackets that close in as you line up, an angle ring, moving chevrons, a thrust gauge, a velocity box and the route's points under the MANUAL line. Docking: the same drawn like Docking Solutions' cues, with a dotted line through nested boxes, the turn in words and a segmented thrust bar.",
             new List<string> { "Minimal", "Active", "Docking" }, (int)s.Cues, i => s.CueStyle = ((BurnGuide.CueStyle)i).ToString());
         Combo("Copy route as", "What the copy key and the COPY buttons put on your clipboard. Flight list: the planner's own list, with stop and through and the speeds, for the Route Autopilot script or to read. NAVOS Journey: one line per point (speed, stop, GPS, thrust) to paste between a Journey's Start and End lines in a NAVOS block's Custom Data; every point is a stop. GPS lines: the points alone, for the GPS tab or any other script.",

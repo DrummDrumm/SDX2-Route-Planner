@@ -501,6 +501,8 @@ public sealed class RoutePath
     public double Distance, Eta, MaxAccel, MaxSpeed, Clearance;
     /// <summary>Parabolic: the points are flown through on one curved leg, not stopped at.</summary>
     public bool Curved;
+    /// <summary>The destination is itself where the ship stops (an autopilot's flight list): no stop short of it is worked out.</summary>
+    public bool ExactStop;
 
     public RoutePlan First => Legs[0];
     public RoutePlan Final => Legs[Legs.Count - 1];

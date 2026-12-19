@@ -366,10 +366,10 @@ public static class PlanPanel
         if (ui.Button(new Box(sx + bw + px * 0.6f, ty + row * 0.1f, bw, row * 0.8f), "PARABOLIC", sp, Go, lim.Parabolic) && !lim.Parabolic) { lim.Parabolic = true; hit.Changed = true; }
         ty += row;
 
-        // the manual flight cues: MANUAL shows them while you fly (the HUD line and the nose / burn markers), OFF hides them
+        // the flight cues (the HUD line and the nose / burn markers), for you or the autopilot flying; OFF hides them
         c.Text("Cues", x + pad, ty + (row - sp) / 2, sp, Dim);
         bool on = cues != CueRow.Off;
-        string man = cues == CueRow.AutopilotFlying ? "MANUAL (AP FLYING)" : "MANUAL";
+        string man = cues == CueRow.AutopilotFlying ? "AUTOPILOT" : "MANUAL";
         if (ui.Button(new Box(sx, ty + row * 0.1f, bw, row * 0.8f), man, Math.Min(sp, bw * 0.9f / Math.Max(1f, c.TextWidth(man, 1))), Go, on) && !on) hit.ToggleCues = true;
         if (ui.Button(new Box(sx + bw + px * 0.6f, ty + row * 0.1f, bw, row * 0.8f), "OFF", sp, Dim, !on) && on) hit.ToggleCues = true;
         ty += row;

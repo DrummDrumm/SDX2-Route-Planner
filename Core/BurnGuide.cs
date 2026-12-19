@@ -45,7 +45,7 @@ public static class BurnGuide
     public static RoutePlan HandLeg(RoutePath path)
     {
         var leg = path.First;
-        if (path.Legs.Count > 1) return leg;
+        if (path.Legs.Count > 1 || path.ExactStop) return leg;
         var stop = RouteExport.StopPoint(path, out _);
         return V3.Distance(stop, leg.Target) < 1 ? leg : leg.EndingAt(stop);
     }
@@ -126,17 +126,18 @@ public static class BurnGuide
     /// <summary>
     /// The leg replanned with a pilot's slack: the stop pulled in by <see cref="ReactTime"/> at the closing speed (so
     /// FLIP comes that much earlier, and braking aims that far short until the speed is gone) and braking at
-    /// <see cref="BrakeShare"/> of the thrust. For the hand-flown guide only; the autopilot flies the plain plan.
+    /// <see cref="BrakeShare"/> of the thrust. For the cues only (the autopilot's come with its own slack:
+    /// <see cref="AutopilotPath"/>); the route itself is the plain plan.
     /// </summary>
-    public static RoutePlan Padded(RoutePlan leg, V3 ship, V3 vel)
+    public static RoutePlan Padded(RoutePlan leg, V3 ship, V3 vel, double react = ReactTime, double brakeShare = BrakeShare)
     {
         if (leg == null || leg.MaxAccel <= 0.01) return leg;
         var d = leg.Target - ship;
         double dist = d.Length;
         if (dist < 1) return leg;
         double u = Math.Max(0, vel.Dot(d) / dist);
-        double pad = Math.Min(u * ReactTime, MaxPad * dist);
-        double brake = (leg.BrakeAccel > 0.01 ? leg.BrakeAccel : leg.MaxAccel) * BrakeShare;
+        double pad = Math.Min(u * react, MaxPad * dist);
+        double brake = (leg.BrakeAccel > 0.01 ? leg.BrakeAccel : leg.MaxAccel) * brakeShare;
         return RoutePlan.Make(leg.TargetName, ship, leg.Target - d * (pad / dist), vel, leg.MaxAccel, leg.MaxSpeed, leg.Clearance, brake, null, leg.EndSpeed);
     }
 

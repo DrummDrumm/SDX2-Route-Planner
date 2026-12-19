@@ -32,10 +32,11 @@ public static class ManualGuide
 
     /// <summary>
     /// The line's text and sub-line. index / count: the point flown to (0-based) of all points including the
-    /// destination; afterName / afterPos: the point after it (null at the last); fnbPick: F&amp;B's current pick.
+    /// destination; afterName / afterPos: the point after it (null at the last); fnbPick: F&amp;B's current pick;
+    /// autopilot: the Route Autopilot is flying it, so there is nothing to pick.
     /// </summary>
     public static string Text(string target, int index, int count, string nextName, V3 nextPos, string afterName, V3 afterPos,
-        V3 ship, V3 vel, double distLeft, double eta, string fnbPick, out string sub)
+        V3 ship, V3 vel, double distLeft, double eta, string fnbPick, out string sub, bool autopilot = false)
     {
         // with points on the way, the line says which one is flown to now and how far it is; the destination and
         // the whole distance come after (the points behind are the filled segments under the line)
@@ -48,19 +49,20 @@ public static class ManualGuide
         if (onTheWay) text += "    " + Names.Short(target) + " " + Fmt.Dist(distLeft);
         if (eta > 0 && !double.IsInfinity(eta)) text += "    ETA " + Fmt.Time(eta);
 
-        if (fnbPick != nextName) { sub = "Pick \"" + next + "\" in N" + (afterName != null ? "    then " + Names.Short(afterName) : ""); return text; }
+        if (!autopilot && fnbPick != nextName) { sub = "Pick \"" + next + "\" in N" + (afterName != null ? "    then " + Names.Short(afterName) : ""); return text; }
         double t = TimeTo(ship, vel, nextPos), turn = afterName != null ? TurnAngle(ship, nextPos, afterPos) : 0;
         if (afterName != null && turn >= MinTurn && !double.IsNaN(t) && t <= TurnWarn)
             sub = "Turn " + Fmt.Num(turn, "0") + "° at " + next + " for " + Names.Short(afterName) + " in " + Fmt.Time(t);
+        else if (autopilot)
+            sub = afterName != null ? "then " + Names.Short(afterName) : "the last point: it stops there";
         else
             sub = "Flip and Burn's box: " + next + (afterName != null ? "    then " + Names.Short(afterName) : "    (the destination)");
         return text;
     }
 
-    /// <summary>The line's box on the HUD: MANUAL, the text, and the sub-line under it, centred on cx.</summary>
-    public static Box Line(IMapCanvas c, float screenW, float y, float px, string text, string sub, float cx = float.NaN, float screenH = float.NaN, int index = -1, int count = 0)
+    /// <summary>The line's box on the HUD: MANUAL (or AUTOPILOT), the text, and the sub-line under it, centred on cx.</summary>
+    public static Box Line(IMapCanvas c, float screenW, float y, float px, string text, string sub, float cx = float.NaN, float screenH = float.NaN, int index = -1, int count = 0, string head = "MANUAL")
     {
-        const string head = "MANUAL";
         var t = MapTheme.Current;
         float u = px / 12f, pad = px * 1.1f, gap = px * 0.7f;
         float hw = c.TextWidth(head, px), tw = c.TextWidth(text, px);

@@ -28,7 +28,7 @@ public static class MapHelp
         ("THE ROUTE PLAN",
             "- Top speed, and thrust caps for the burn and for the brake. A lower brake cap starts the flip earlier.\n" +
             "- Set for: < > picks what those three set, the whole route or one leg (the stretch ending at a point), e.g. a lower thrust on the last leg. A leg with its own settings shows (own); ROUTE'S puts it back on the route's. They go in the GPS list as cap, burn and brake on that point's line.\n" +
-            "- Cues: MANUAL shows the flight cues while you fly the route yourself (the line naming the next point, and the nose and burn markers); OFF hides them. While the Route Autopilot flies the ship they wait until you take the controls.\n" +
+            "- Cues: MANUAL shows the flight cues while you fly the route yourself (the line naming the next point, and the nose and burn markers); OFF hides them. While the Route Autopilot flies the ship they show what it is doing, for the list in its block, and the button says AUTOPILOT.\n" +
             "- On a parabolic route the cues say TURN at each point: hold the nose on the turn's mark (it doesn't move) at the thrust shown until the countdown ends, then fly on straight.\n" +
             "- Detours round worlds, and Keep out of asteroid fields (Route tab), bend the route round what's in the way.\n" +
             "- Route info: the big figures (distance, ETA, top speed, water left on arrival), the burn / coast / brake timeline, then where it goes and stops, how it flies, the burn, flip, water, closing speed and the sector borders it crosses.\n" +

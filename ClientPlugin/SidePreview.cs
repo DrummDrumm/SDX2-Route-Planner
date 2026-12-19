@@ -1019,7 +1019,7 @@ internal static class SidePreview
     /// Flying by hand: your nose's marker and where to point it to burn onto the route's line (or brake along it, or
     /// correct a drift while coasting), projected through the game's camera. Drawing only.
     /// </summary>
-    private static bool DrawBurnGuide(RoutePath path, float sw, float sh, float px, Box line = default)
+    private static bool DrawBurnGuide(RoutePath path, float sw, float sh, float px, Box line = default, bool autopilot = false)
     {
         var cam = Sandbox.Game.World.MySector.MainCamera;
         if (cam == null || path.Legs.Count == 0) return false;
@@ -1027,10 +1027,13 @@ internal static class SidePreview
         var step = BurnGuide.TurnStep(path, Snap.ShipPos, Snap.ShipVel, Snap.MaxAccel);
         bool turning = step != null && step.InTurn;
         var real = step != null ? step.Real : BurnGuide.HandLeg(path); // ends where the route stops, not on a world's centre
-        var leg = turning ? null : BurnGuide.Padded(real, Snap.ShipPos, Snap.ShipVel); // with a pilot's slack
-        var phase = turning ? BurnGuide.Phase.Turn : BurnGuide.PhaseOf(leg);
+        var leg = turning ? null // with a pilot's slack, or the autopilot's own
+            : autopilot ? BurnGuide.Padded(real, Snap.ShipPos, Snap.ShipVel, AutopilotPath.FlipBuffer, AutopilotPath.BrakeShare)
+            : BurnGuide.Padded(real, Snap.ShipPos, Snap.ShipVel);
+        var phase = turning ? BurnGuide.Phase.Turn : autopilot ? AutopilotPath.PhaseOf(leg, Snap.ShipPos, Snap.ShipVel, Snap.ShipFwd) : BurnGuide.PhaseOf(leg);
         int n = path.Next;
-        var from = step != null ? step.From : n > 0 && n - 1 < path.Waypoints.Count ? path.Waypoints[n - 1].Pos : Tracker.PlanFrom;
+        // (the autopilot flies at the point from where it is, not back onto a line)
+        var from = step != null ? step.From : autopilot ? Snap.ShipPos : n > 0 && n - 1 < path.Waypoints.Count ? path.Waypoints[n - 1].Pos : Tracker.PlanFrom;
         var to = step != null ? step.To : n < path.Waypoints.Count ? path.Waypoints[n].Pos : path.Target;
         double accel = turning ? 0 : phase == BurnGuide.Phase.Brake && leg.BrakeAccel > 0 ? leg.BrakeAccel : leg.MaxAccel;
         var aim = turning ? step.Turn.Heading : BurnGuide.Aim(from, to, Snap.ShipPos, Snap.ShipVel, accel, phase);
@@ -1132,8 +1135,8 @@ internal static class SidePreview
         return new V3(v.X, v.Y, v.Z);
     }
 
-    /// <summary>The flight cues for a route flown by hand: the MANUAL line and the nose and aim markers.</summary>
-    private static bool DrawCues(RoutePath path, float sw, float sh, float px)
+    /// <summary>The flight cues: the MANUAL line (AUTOPILOT while the script flies its list) and the nose and aim markers.</summary>
+    private static bool DrawCues(RoutePath path, float sw, float sh, float px, bool autopilot)
     {
         var hs = Plugin.Settings;
         int n = path.Next;
@@ -1143,12 +1146,13 @@ internal static class SidePreview
         string afterName = last ? null : n + 1 < path.Waypoints.Count ? path.Waypoints[n + 1].Name : path.TargetName;
         var afterPos = last ? path.Target : n + 1 < path.Waypoints.Count ? path.Waypoints[n + 1].Pos : path.Target;
         string text = ManualGuide.Text(path.TargetName, n, path.Waypoints.Count + 1, nextName, nextPos, afterName, afterPos,
-            Snap.ShipPos, Snap.ShipVel, path.Distance, path.Eta, Snap.FnbTargetName, out string sub);
+            Snap.ShipPos, Snap.ShipVel, path.Distance, path.Eta, Snap.FnbTargetName, out string sub, autopilot);
         BurnGuide.Style = hs.Cues;
         BurnGuide.Clock = Plugin.Now;
-        var line = ManualGuide.Line(canvas, sw, sh * hs.HudY, px * 0.9f * hs.HudSize, text, sub, sw * hs.HudX, sh, n, path.Waypoints.Count + 1);
+        var line = ManualGuide.Line(canvas, sw, sh * hs.HudY, px * 0.9f * hs.HudSize, text, sub, sw * hs.HudX, sh, n, path.Waypoints.Count + 1, autopilot ? "AUTOPILOT" : "MANUAL");
         BurnGuide.LastTab = default;
-        return DrawBurnGuide(path, sw, sh, px * hs.HudSize, line);
+        if (autopilot && PbRoute.Resting(Snap.ShipPos, Snap.ShipVel)) return false; // holding at a stop: the line alone
+        return DrawBurnGuide(path, sw, sh, px * hs.HudSize, line, autopilot);
     }
 
     /// <summary>Nothing but the game view is up: no pause menu, terminal, settings window or other screen over it.</summary>
@@ -1179,11 +1183,12 @@ internal static class SidePreview
         ui.Pad(padCaptured ? padMove : PanelUi.PadDir.None, padCaptured && GamePad.ADown);
         if (navOpen) panelsDrawn = now;
 
-        // flying the planned route by hand: the cues (not under the list, nor while the autopilot block flies)
+        // flying the planned route by hand, or the autopilot block flying its list: the cues (not under the list)
         bool clear = GameViewClear(); // not over the pause menu or another screen
-        bool noseDrawn = false, cues = clear && path != null && Snap.HasShip && !navOpen && Plugin.Settings.FlightCues && !PbRoute.Flying;
+        bool noseDrawn = false, cues = clear && Snap.HasShip && !navOpen && Plugin.Settings.FlightCues, byPb = PbRoute.Flying;
+        var cuePath = !cues ? null : byPb ? PbRoute.CuePath(Snap.ShipPos, Snap.ShipVel, Snap.MaxAccel, Snap.MaxSpeed) : path;
         bool hadCues = cuesSet; cuesSet = false;
-        if (cues) noseDrawn = DrawCues(path, sw, sh, px);
+        if (cuePath != null) noseDrawn = DrawCues(cuePath, sw, sh, px, byPb);
         if (hadCues && !cuesSet) { cuesSet = true; ClearCues(); }
         if (!noseDrawn && clear && CrosshairHidden && !navOpen) DrawNose(sw, sh, px * Plugin.Settings.HudSize);
 
@@ -1308,7 +1313,7 @@ internal static class SidePreview
     /// <summary>The Route Plan back beside the N list (its size kept).</summary>
     public static void PlanBesideList() { Plugin.Settings.PlanX = Plugin.Settings.PlanY = -1; Plugin.SaveSettings(); }
 
-    /// <summary>The Route Plan's Cues row: off, on, or on but held back while the Route Autopilot flies.</summary>
+    /// <summary>The Route Plan's Cues row: off, on, or on and showing the Route Autopilot's flight.</summary>
     private static PlanPanel.CueRow CueState => !Plugin.Settings.FlightCues ? PlanPanel.CueRow.Off
         : PbRoute.Flying ? PlanPanel.CueRow.AutopilotFlying : PlanPanel.CueRow.On;
 

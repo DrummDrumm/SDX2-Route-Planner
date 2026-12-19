@@ -8,7 +8,7 @@ namespace SDX2_RoutePlanner;
 
 /// <summary>
 /// The flight list the Route Autopilot script is flying on the ship you control, read so the map can show it.
-/// Every two seconds it looks at the Custom Data of the programmable blocks on that ship you have access to, for
+/// Every two seconds (twice a second while it flies) it looks at the Custom Data of the programmable blocks on that ship you have access to, for
 /// the script's Status section (FlightList.Status) and the flight list beside it. Read only: nothing is written
 /// to any block, no block is run or switched, and what is read goes no further than the route handed to the map
 /// (RouteHandoff). Other ships are not looked at.
@@ -25,13 +25,30 @@ internal static class PbRoute
     /// <summary>The list being flown, and the point it is flying to (from 0).</summary>
     public static List<FlightList.Point> List { get; private set; }
     public static int Next { get; private set; }
+    /// <summary>The list with its speed and thrust lines, for the flight cues.</summary>
+    public static FlightList.Read Full { get; private set; }
 
-    public static void Reset() { Flying = false; List = null; Next = 0; nextScan = 0; seenData = null; told = false; pbs.Clear(); }
+    private static int ahead, reported; // the point the cues are at: the script's own, or past a point just flown through
+
+    /// <summary>The list as a route from where the ship is now, for the flight cues; null with none or no thrust known.</summary>
+    public static RoutePath CuePath(V3 ship, V3 vel, double fullAccel, double maxSpeed)
+    {
+        if (!Flying || Full == null) return null;
+        if (reported != Next) { reported = Next; ahead = Next; }
+        // a through point flown past goes at once: the script's word for it is read up to half a second later
+        while (ahead < List.Count - 1 && List[ahead].Through && V3.Distance(ship, List[ahead].Pos) < AutopilotPath.Reach(List[ahead])) ahead++;
+        return AutopilotPath.Make(Full, ahead, ship, vel, fullAccel, maxSpeed);
+    }
+
+    /// <summary>At rest at a stop of the list (a wait, or turning to face).</summary>
+    public static bool Resting(V3 ship, V3 vel) => AutopilotPath.Resting(Full, ahead, ship, vel);
+
+    public static void Reset() { Flying = false; List = null; Full = null; Next = 0; reported = -1; nextScan = 0; seenData = null; told = false; pbs.Clear(); }
 
     public static void Update(double now)
     {
         if (now < nextScan) return;
-        nextScan = now + 2;
+        nextScan = now + (Flying ? 0.5 : 2); // (the cues follow it from point to point)
         bool was = Flying;
         try { Read(); }
         catch (Exception e) { Flying = false; Plugin.LogThrottled("reading the autopilot block failed: " + e.Message); }
@@ -63,6 +80,7 @@ internal static class PbRoute
             {
                 var read = FlightList.Parse(FlightList.Section(cd));
                 List = read.Error == null && read.Points.Count > 0 ? read.Points : null;
+                Full = List != null ? read : null; reported = -1;
             }
             seenData = cd;
             if (List == null) continue;
