@@ -612,6 +612,23 @@ internal static class Program
         t.Update(t.Waypoints[0].Name, t.Waypoints[0].Pos, true, t.Waypoints[0].Pos, V3.Zero, 10, 50000);
         Check(t.Next == 1 && t.Path.Legs.Count == n, "reaching a detour moves to the next " + t.Next);
         Check(t.NextPick == t.Waypoints[1].Name, "next pick is detour 2");
+        // the autopilot block flies the plan's list: the plan is set to the point the block is at, ahead or back
+        {
+            var st = new RouteTracker { Avoid = false };
+            V3 p1 = new V3(1e6, 0, 0), p2 = new V3(1e6, 1e6, 0), end = new V3(2e6, 1e6, 0);
+            st.Update("End", end, true, V3.Zero, V3.Zero, 10, 50000);
+            st.AddUser("One", p1); st.AddUser("Two", p2);
+            FlightList.Point Pt(string n, V3 at) => new FlightList.Point { Name = n, Pos = at };
+            var all = new List<FlightList.Point> { Pt("One", p1), Pt("Bend to Two", new V3(1.1e6, 5e5, 0)), Pt("Two", p2), Pt("End", end) };
+            Check(st.Waypoints.Count == 2 && st.SyncTo(all, 1) && st.Next == 1 && st.SyncTo(all, 3) && st.Next == 2, "block sync: the plan goes on with the block (a bend between points isn't one)");
+            Check(!st.SyncTo(all, 3) && st.SyncTo(all, 0) && st.Next == 0, "block sync: nothing when alike; go 1 sets the plan back");
+            Check(st.SyncTo(all.GetRange(2, 2), 0) && st.Next == 1 && st.SyncTo(all.GetRange(2, 2), 1) && st.Next == 2, "block sync: a list copied on the way starts where the plan was");
+            all[3] = Pt("Elsewhere", new V3(0, 0, 9e6));
+            Check(!st.SyncTo(all, 0) && st.Next == 2, "block sync: a list to another destination leaves the plan alone");
+            all[3] = Pt("End", end); all.RemoveAt(2);
+            Check(!st.SyncTo(all, 0) && st.Next == 2, "block sync: a plan with points the list hasn't got is left alone");
+        }
+
         // the route sent to the PB says, per point, which detour it's on the way to; the PB's progress moves the plan on
         {
             var at = new RouteTracker();
@@ -1563,6 +1580,28 @@ internal static class Program
                 "block hand-off: the line runs from the ship through the points still ahead (" + pbLine.Length / 3 + ")");
             Check(pbPts.Length == 3 && (int)((object[])pbPts[0])[4] == RouteHandoff.Waypoint && (string)((object[])pbPts[0])[3] == "A"
                 && (int)((object[])pbPts[1])[4] == RouteHandoff.Stop && (int)((object[])pbPts[2])[4] == RouteHandoff.Stop, "block hand-off: through points are waypoints, the rest stops");
+            // while the block flies: its list, until the plan is changed; then the plan, until it is sent or cancelled
+            {
+                var shownP = new ShownPlan(); var trk = new RouteTracker { Avoid = false };
+                string flown = ShownPlan.Of(pbRead.Points);
+                Check(shownP.Plan(false, null, null, 0) && !shownP.Plan(true, flown, ShownPlan.Of(trk), 1), "shown plan: the flown list with no plan");
+                trk.Update("Far", new V3(9e6, 0, 0), true, V3.Zero, V3.Zero, 50, 5000);
+                string plan0 = ShownPlan.Of(trk);
+                Check(plan0 != null && shownP.Plan(true, flown, plan0, 2), "shown plan: a plan made in flight is shown");
+                trk.AddUser("Waypoint 1", new V3(3e6, 2e6, 0));
+                Check(ShownPlan.Of(trk) != plan0 && shownP.Plan(true, flown, ShownPlan.Of(trk), 3), "shown plan: an added waypoint is shown");
+                Check(shownP.Plan(false, null, ShownPlan.Of(trk), 4) && shownP.Plan(true, flown, ShownPlan.Of(trk), 5), "shown plan: a short gap keeps the edit");
+                Check(!shownP.Plan(true, flown + "x", ShownPlan.Of(trk), 6), "shown plan: sent to the block, its list is shown");
+                trk.MoveUser(0, new V3(3e6, 3e6, 0));
+                Check(shownP.Plan(true, flown + "x", ShownPlan.Of(trk), 7) && !shownP.Plan(true, flown + "x", null, 8), "shown plan: moved it shows, cancelled the list is back");
+                {
+                    var cut = new System.Collections.Generic.List<FlightList.Point>(pbRead.Points); cut.RemoveAt(0);
+                    cut.Insert(0, new FlightList.Point { Name = ShownPlan.Inserted, Pos = new V3(1, 2, 3) });
+                    var shownQ = new ShownPlan(); shownQ.Plan(true, flown, null, 0);
+                    Check(cut.Count > 1 && shownQ.Plan(true, flown, ShownPlan.Of(trk), 1) && shownQ.Plan(true, ShownPlan.Of(cut), ShownPlan.Of(trk), 2), "shown plan: a dodge put into the flown list keeps the edit on the map");
+                }
+                Check(!shownP.Plan(true, flown, ShownPlan.Of(trk), 100), "shown plan: a new flight starts with its list");
+            }
             Check(((object[])RouteHandoff.Build(pbRead.Points, 99, pbShip, 1)[4]).Length == 1 && RouteHandoff.Build(new System.Collections.Generic.List<FlightList.Point>(), 0, pbShip, 1) == null,
                 "block hand-off: a point past the end is the last one; an empty list hands nothing");
         }

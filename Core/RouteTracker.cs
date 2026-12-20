@@ -336,6 +336,31 @@ public sealed class RouteTracker
         return true;
     }
 
+    /// <summary>
+    /// The autopilot block flies this plan's list, on its way to list[next]: the plan is set to the same place, ahead or
+    /// back. Points are paired by name or place; ones before the list's first were behind the ship when it was copied.
+    /// False (nothing changed) when the list is for another destination or has not all of the plan's points.
+    /// </summary>
+    public bool SyncTo(IList<FlightList.Point> list, int next)
+    {
+        if (TargetName == null || list == null || list.Count == 0 || Waypoints.Count == 0) return false;
+        var end = list[list.Count - 1];
+        if (end.Name != TargetName && V3.Distance(end.Pos, Target) > 1000) return false;
+        int at = 0, from = -1, done = 0;
+        for (int i = 0; i < Waypoints.Count; i++)
+        {
+            int k = at;
+            while (k < list.Count - 1 && list[k].Name != Waypoints[i].Name && V3.Distance(list[k].Pos, Waypoints[i].Pos) > 1000) k++;
+            if (k >= list.Count - 1) { if (from >= 0) return false; continue; }
+            if (from < 0) from = i;
+            at = k + 1;
+            if (k < next) done++;
+        }
+        if (from < 0 || from + done == Next) return false;
+        Next = from + done;
+        return true;
+    }
+
     /// <summary>Parabolic legs fly through a point at speed: it's passed once the ship is beyond it, heading on.</summary>
     private bool GoneBy(int i, V3 ship, V3 velocity)
     {

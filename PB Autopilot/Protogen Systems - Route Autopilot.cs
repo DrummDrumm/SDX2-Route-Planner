@@ -74,9 +74,13 @@
 //    fly it). On a route, input shorter than TakeoverAfter (2 s) is a nudge: when you let go, the autopilot takes
 //    the ship back and flies on. Held 2 s (or the dampeners switched on) it shuts off there and then: state
 //    "manual", the route held, and it doesn't take the ship back. Run  go  to fly on from where you are, or
-//    manual  to end it. The argument  manual  while flying ends it at once. A hotbar
+//    manual  to leave it off. The argument  manual  while flying ends it at once. A hotbar
 //    turn or full stop ends on any input. The argument  brake  first turns retrograde and burns the ship down to
 //    50 m/s, then switches the dampeners on (they stop the rest) and hands back.
+//  - Where it starts:  go  flies on from where the ship is on the list. While you fly by hand the script counts the
+//    points you reach and leave (within the point's reach, or a quarter of the shorter leg beside it up to 25 km), and
+//    on  go  it also looks which leg the ship is on, for points passed wide or while the block was off. Points are done
+//    in order; go 1  starts over, go 3  at the third. After it arrives, or with a new list,  go  starts at the first.
 //  - Hotbar: drag this PB onto the cockpit's toolbar, pick Run, and type the argument  manual  - one key back to
 //    manual control. A second slot with  go  resumes the route already sent.
 //  - Hotbar turns (no route needed; they take over from a route being flown):
@@ -116,7 +120,7 @@
 //                  drives back to no override). Turning the ship yourself doesn't.
 //    With DriveGroup set (see the settings), only the drives in that block group are used, by this and by the
 //    autopilot.
-//  - Arguments: manual (or stop) | go [n] (fly the flight list in Custom Data, from point n) | prograde | retrograde | brake | approach [m] | match [m] | throttle
+//  - Arguments: manual (or stop) | go [n] (fly the flight list in Custom Data from where the ship is on it, or from point n) | prograde | retrograde | brake | approach [m] | match [m] | throttle
 //  - Optional settings: the Config section in Custom Data (see TAGS), keys below (defaults shown):
 //      TurnRate=3        the most it asks the gyros for, rad/s. It turns as fast as the ship is seen to; lower caps it
 //      BrakeMargin=0.8   share of max acceleration planned for stops, bends and corners (the rest is a reserve)
@@ -227,7 +231,11 @@ double waterAt, flownAt; float lastThr;
 readonly Nav.Settings settings = new Nav.Settings();
 string target = "", lastCd, state = "idle", msg = "", lastStatus, listSig = "";
 bool wasOver, lowWater = true;
-int lastId, idx, runs;
+int idx, runs;
+// where on the list the ship is while the pilot flies it (Watch, Nav.ByHand, Nav.Resync): where it was when the list
+// was loaded (or last flown to its end), the last look, the nearest it came to point nearIdx
+Vector3D legStart, handPos; double handAt = -1, near = double.MaxValue; int nearIdx = -1;
+bool done; // the list was flown to its end: the next go flies it again from its first point
 double time, routeMax = 50000, startedAt, thrustCap = 1, brakeCap = 1;
 // FULL STOP hands over to the dampeners below this speed (m/s)
 const double DampenBelow = 50;
@@ -271,17 +279,39 @@ public Program()
     var s = (Storage ?? "").Split('|');
     if (s.Length >= 3)
     {
-        int.TryParse(s[0], out lastId);
         int.TryParse(s[2], out idx);
+        legStart = s.Length >= 6 ? new Vector3D(Nav.D(s[3]), Nav.D(s[4]), Nav.D(s[5])) : Me.CubeGrid.WorldVolume.Center;
         if (s[1] == "1" && ReadRoute(Me.CustomData, false) && Blocks()) { flying = true; state = "flying"; msg = "Resumed"; startedAt = -10; }
         else if (s[1] == "2" && ReadRoute(Me.CustomData, false)) { paused = true; state = "manual"; msg = "Pilot took the controls"; }
         else if (s[1] == "3" && ReadRoute(Me.CustomData, false) && Blocks()) { throttling = true; state = "throttle"; msg = "Resumed: matching the recommended burn"; startedAt = -10; }
+        // not flying: the same list as then is still at the point the ship had got to
+        else if (s[1] == "0" && s[0] == Nav.Sum(ListText(Me.CustomData))) ReadRoute(Me.CustomData, false);
     }
     Runtime.UpdateFrequency = flying || throttling ? UpdateFrequency.Update10 : UpdateFrequency.Update100;
 }
 
 // hotbar turns aren't resumed
-public void Save() { Storage = lastId + "|" + (flying && mode == "route" ? "1" : paused ? "2" : throttling ? "3" : "0") + "|" + idx; }
+public void Save()
+{
+    Storage = Nav.Sum(listSig) + "|" + (flying && mode == "route" ? "1" : paused ? "2" : throttling ? "3" : "0") + "|" + (done ? 0 : idx)
+        + "|" + N(legStart.X, "0") + "|" + N(legStart.Y, "0") + "|" + N(legStart.Z, "0");
+}
+
+/// <summary>The pilot has the ship: points of the list it reaches and leaves are counted as flown.</summary>
+void Watch()
+{
+    if (route.Count == 0 || done || throttling || flying && mode == "route") { handAt = -1; return; }
+    var p = Me.CubeGrid.WorldVolume.Center;
+    if (nearIdx != idx) { nearIdx = idx; near = double.MaxValue; }
+    if (handAt >= 0 && time - handAt < 0.1) return;
+    int was = idx;
+    idx = nearIdx = Nav.ByHand(route, legStart, idx, handAt >= 0 ? handPos : p, p, ref near);
+    handPos = p; handAt = time;
+    if (idx == was) return;
+    if (!flying) msg = "Flown by hand past " + route[idx - 1].Name + ": go flies on to " + route[idx].Name;
+    Log("by hand: point " + (idx + 1) + " of " + route.Count + " is next", true);
+    lastStatus = null;
+}
 
 double statusAt = -10, echoAt = -10;
 string echoState, echoMsg, echoText = "";
@@ -291,6 +321,7 @@ public void Main(string arg, UpdateType source)
     time += Runtime.TimeSinceLastRun.TotalSeconds;
     runs++;
     Tags(); // (a string compare unless the block was renamed)
+    Watch();
     arg = (arg ?? "").Trim().ToLowerInvariant();
     if (arg == "throttle") { if (throttling) Release("override", "Throttle off", false); else ThrottleOn(); }
     else if (arg.Length > 0 && throttling) Release("override", "Throttle off", false); // any other command takes over from it
@@ -299,10 +330,13 @@ public void Main(string arg, UpdateType source)
     else if (arg == "stop" || arg == "off") Release("stopped", "Stopped by command", false);
     else if (arg == "go" || arg == "engage" || arg.StartsWith("go "))
     {
-        // go: carry on a route you took over from, else start at the first point. go 3: start at point 3
+        // go: fly on from where the ship is on the list (its first point when none is behind it). go 3: start at point 3
         int from = arg.Length > 3 ? (int)Nav.D(arg.Substring(3).Trim()) : 0;
-        if (from > 0 || !paused) { if (route.Count == 0) ReadRoute(Me.CustomData, true); idx = Math.Max(0, Math.Min(from - 1, route.Count - 1)); }
-        Engage();
+        if (ListText(Me.CustomData) != listSig) ReadRoute(Me.CustomData, true); // pasted since the last run
+        if (done || from > 0) { idx = 0; legStart = Me.CubeGrid.WorldVolume.Center; }
+        done = false;
+        if (from > 0) idx = Math.Max(0, Math.Min(from - 1, route.Count - 1));
+        Engage(from <= 0);
     }
     else if (arg == "prograde" || arg == "retrograde" || arg == "brake" || arg == "fullstop" || arg == "full stop")
     {
@@ -402,7 +436,7 @@ bool ReadRoute(string cd, bool reset)
     target = pts[pts.Count - 1].Name; routeMax = top > 0 ? top : 50000;
     thrustCap = burn > 0 ? Math.Min(1, Math.Max(0.01, burn / 100)) : 1;
     brakeCap = brake > 0 ? Math.Min(1, Math.Max(0.01, brake / 100)) : thrustCap;
-    if (reset) idx = 0;
+    if (reset) { idx = 0; nearIdx = -1; done = false; legStart = Me.CubeGrid.WorldVolume.Center; }
     idx = Math.Min(idx, route.Count - 1);
     return true;
 }
@@ -490,14 +524,16 @@ IMyShipController Controller()
     return null;
 }
 
-void Engage()
+void Engage(bool resync)
 {
     if (route.Count == 0 && !ReadRoute(Me.CustomData, true)) { Release("error", NoList(Me.CustomData), true); return; }
     if (!Blocks()) { Release("error", msg, true); return; }
     var c = Controller();
     c.DampenersOverride = false; // dampeners on = the pilot taking over
+    // legs flown by hand that Watch didn't see (the block was off, or a point was passed wide) are found by where the ship is
+    if (resync && !(flying && mode == "route")) idx = Nav.Resync(route, legStart, idx, c.CenterOfMass, c.GetShipVelocities().LinearVelocity);
     mode = "route";
-    flying = true; paused = false; handStart = -1; state = "flying"; msg = Heading(route[idx]); startedAt = time;
+    flying = true; paused = false; handStart = -1; state = "flying"; msg = Heading(route[idx]) + (resync && idx > 0 ? " (point " + (idx + 1) + ": the ones before it are done)" : ""); startedAt = time;
     velocity.Reset(); water.Reset(); waterAt = flownAt = time; lastThr = 0;
     settings.Observed = 0; settings.Stuck = 0; settings.HoldIdx = -1;
     Runtime.UpdateFrequency = UpdateFrequency.Update10;
@@ -740,7 +776,7 @@ void Fly()
             if (m != msg) { if (!msg.StartsWith("Waiting") && !msg.StartsWith("Turning to face")) Log("holding at " + route[idx].Name, true); msg = m; }
         }
         else if (msg.StartsWith("Waiting at ") || msg.StartsWith("Turning to face")) msg = idx < route.Count ? Heading(route[idx]) : "";
-        if (last.Arrived) { Release("arrived", "Arrived at " + target, true); return; }
+        if (last.Arrived) { done = true; Release("arrived", "Arrived at " + target, true); return; }
         // braking above the cap to make the stop: say so while it lasts (and when even all of it won't do)
         bool over = last.Over > 0;
         if (over)
@@ -921,7 +957,7 @@ void Throttle()
     var u = dist > 1 ? to / dist : Vector3D.Zero;
     double closing = Vector3D.Dot(v, u), speed = v.Length();
     last.Dist = dist; last.SpeedNow = speed;
-    if (j == route.Count - 1 && speed < DampenBelow && dist < 5000) { Release("arrived", "At " + at.Name + ": dampeners on", true); return; }
+    if (j == route.Count - 1 && speed < DampenBelow && dist < 5000) { done = true; Release("arrived", "At " + at.Name + ": dampeners on", true); return; }
     var push = drives[0].WorldMatrix.Backward; // thrusters push the grid along their Backward
     double cap = settings.MaxSpeed > 0 ? Math.Min(settings.MaxSpeed, routeMax) : routeMax;
     double share; string m;
@@ -1310,6 +1346,74 @@ public static class Nav
             pts[i] = w;
         }
     }
+
+    /// <summary>A text's check number, the same in every game session (Storage tells an unchanged list by it).</summary>
+    public static string Sum(string text)
+    {
+        uint h = 2166136261;
+        foreach (char ch in text) h = unchecked((h ^ ch) * 16777619);
+        return h.ToString();
+    }
+
+    /// <summary>How near the pilot has to take the ship to point i for it to count: its reach, or a quarter of the
+    /// shorter leg beside it up to 25 km (the route planner's own measure).</summary>
+    static double HandReach(List<Wp> route, Vector3D start, int i)
+    {
+        double leg = Vector3D.Distance(i > 0 ? route[i - 1].Pos : start, route[i].Pos);
+        if (i + 1 < route.Count) leg = Math.Min(leg, Vector3D.Distance(route[i].Pos, route[i + 1].Pos));
+        return Math.Max(route[i].Arrive, Math.Min(25e3, leg / 4));
+    }
+
+    /// <summary>
+    /// The pilot flew from q to p: the point the ship is on its way to now, from point idx. One is done once the ship
+    /// has been inside its reach and left it, or came within HandReach and is twice as far off again (so a stop still
+    /// being flown to isn't skipped). In order, and never past the last. near: the nearest it has been to point idx.
+    /// </summary>
+    public static int ByHand(List<Wp> route, Vector3D start, int idx, Vector3D q, Vector3D p, ref double near)
+    {
+        while (idx < route.Count - 1)
+        {
+            var w = route[idx]; var d = p - q; double l2 = d.LengthSquared(), dw = Vector3D.Distance(p, w.Pos);
+            double t = l2 > 1e-6 ? MathHelper.Clamp(Vector3D.Dot(w.Pos - q, d) / l2, 0, 1) : 1;
+            near = Math.Min(near, Vector3D.Distance(q + d * t, w.Pos));
+            if (dw <= w.Arrive || !(near <= w.Arrive || near < HandReach(route, start, idx) && dw > near * 2)) break;
+            idx++; near = double.MaxValue;
+        }
+        return idx;
+    }
+
+    /// <summary>How far p is from the line a to b; on: beside it, not off either end.</summary>
+    static double OffLine(Vector3D a, Vector3D b, Vector3D p, out bool on)
+    {
+        var d = b - a; double l2 = d.LengthSquared(), t = l2 > 1 ? Vector3D.Dot(p - a, d) / l2 : 1;
+        on = t >= 0 && t < 1;
+        return Vector3D.Distance(p, a + d * MathHelper.Clamp(t, 0, 1));
+    }
+
+    /// <summary>
+    /// The point to fly to from p, going by where the ship is: idx, or a later one when the ship is on a later leg
+    /// (beside it, off it by less than a tenth of its length, and not at its end: a round trip ends where it
+    /// starts). Under way (v) it has to be travelling along that leg and not along the one to idx; at rest it has to be
+    /// well off the leg to idx. The nearest such leg, the earlier when two are alike. Never back.
+    /// </summary>
+    public static int Resync(List<Wp> route, Vector3D start, int idx, Vector3D p, Vector3D v)
+    {
+        if (idx >= route.Count - 1 || Vector3D.Distance(p, route[idx].Pos) < route[idx].Arrive) return idx;
+        bool moving = v.Length() > 50, on;
+        var a = idx > 0 ? route[idx - 1].Pos : start;
+        double now = OffLine(a, route[idx].Pos, p, out on), best = double.MaxValue; int to = idx;
+        if (on && now < Vector3D.Distance(a, route[idx].Pos) / 10 && (!moving || Along(v, a, route[idx].Pos))) return idx;
+        for (int j = idx + 1; j < route.Count; j++)
+        {
+            Vector3D from = route[j - 1].Pos, end = route[j].Pos;
+            double len = Vector3D.Distance(from, end), off = OffLine(from, end, p, out on);
+            if (!on || off > len / 10 || Vector3D.Distance(p, end) < Math.Min(25e3, len / 20)) continue;
+            if (moving ? !Along(v, from, end) : off > now / 2) continue;
+            if (off < best - 1) { best = off; to = j; }
+        }
+        return to;
+    }
+    static bool Along(Vector3D v, Vector3D a, Vector3D b) { return Vector3D.Dot(v, b - a) > 0.8 * v.Length() * Vector3D.Distance(a, b); }
 
     public struct Cmd
     {

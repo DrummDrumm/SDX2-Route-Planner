@@ -29,6 +29,9 @@ internal static class PbRoute
     /// <summary>The list being flown, and the point it is flying to (from 0).</summary>
     public static List<FlightList.Point> List { get; private set; }
     public static int Next { get; private set; }
+    /// <summary>True once each time the script starts flying or moves to another point (or another list).</summary>
+    public static bool TakeMoved() { bool m = moved; moved = false; return m && Flying; }
+    private static bool moved;
     /// <summary>The list with its speed and thrust lines, for the flight cues.</summary>
     public static FlightList.Read Full { get; private set; }
 
@@ -47,7 +50,7 @@ internal static class PbRoute
     /// <summary>At rest at a stop of the list (a wait, or turning to face).</summary>
     public static bool Resting(V3 ship, V3 vel) => AutopilotPath.Resting(Full, ahead, ship, vel);
 
-    public static void Reset() { Flying = Braking = false; List = null; Full = null; Next = 0; reported = -1; nextScan = nextBlocks = 0; scanned = null; seenData = null; told = false; pbs.Clear(); }
+    public static void Reset() { Flying = Braking = moved = false; movedList = null; List = null; Full = null; Next = 0; reported = -1; nextScan = nextBlocks = 0; scanned = null; seenData = null; told = false; pbs.Clear(); }
 
     public static void Update(double now)
     {
@@ -60,15 +63,18 @@ internal static class PbRoute
         {
             told = true;
             string to = List != null && List.Count > 0 ? List[List.Count - 1].Name : "";
-            SidePreview.Notify("Autopilot flying" + (to.Length > 0 ? " to " + to : "") + ": its flight list is on the map.");
+            if (!PlayGuard.Blocked) SidePreview.Notify("Autopilot flying" + (to.Length > 0 ? " to " + to : "") + ": its flight list is on the map.");
         }
         if (!Flying) told = false;
     }
 
+    private static List<FlightList.Point> movedList;
+
     private static void Read(double now)
     {
+        bool flew = Flying;
         Flying = Braking = false;
-        if (!WorldGate.Active || PlayGuard.Blocked) return;
+        if (!WorldGate.Active || PlayGuard.Blocked && !PlayGuard.ViewOnly) return; // (AFK: still read, so the cues and the map follow the script)
         var grid = Sandbox.Game.World.MySession.Static?.ControlledEntity?.Entity?.GetTopMostParent() as MyCubeGrid;
         if (grid == null) return;
         if (grid != scanned || now >= nextBlocks)
@@ -94,7 +100,9 @@ internal static class PbRoute
             }
             seenData = cd;
             if (List == null) continue;
-            Next = Math.Max(0, Math.Min(point - 1, List.Count - 1));
+            int to = Math.Max(0, Math.Min(point - 1, List.Count - 1));
+            moved |= !flew || to != Next || !ReferenceEquals(List, movedList);
+            Next = to; movedList = List;
             Flying = true;
             return;
         }

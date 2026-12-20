@@ -37,7 +37,8 @@ The script doesn't know where worlds, asteroids or other ships are: the points y
 
 [h2]Taking over[/h2]
 [list]
-[*]Touch any movement or turn control in a seat and it lets go at once. A short nudge (under 2 s) and it takes the ship back when you let go; held 2 s, or the dampeners switched on, and it goes to manual with the route held. Run [b]go[/b] to fly on, [b]manual[/b] to end it.
+[*]Touch any movement or turn control in a seat and it lets go at once. A short nudge (under 2 s) and it takes the ship back when you let go; held 2 s, or the dampeners switched on, and it goes to manual with the route held. Run [b]go[/b] to fly on, [b]manual[/b] to leave it off.
+[*][b]go[/b] flies on from where the ship is on the list: points you reached by hand count as done and are not flown back to. [b]go 1[/b] starts over. After it arrives, or with a new list, go starts at the first point.
 [*]Put the block on the cockpit's toolbar with Run and [b]manual[/b] for a one-key takeover, and another slot with [b]go[/b] to resume.
 [/list]
 

@@ -217,8 +217,10 @@ its own Custom Data by itself whenever it changes.
 - Any movement or turn input in a seat lets go of the thrusters and gyros at once. Under 2 seconds it is a nudge: when
   you let go, the autopilot takes the ship back and flies on. Held 2 seconds, or with the dampeners switched on, it
   turns to manual and stays off, the route held (`TakeoverAfter` in its Config section changes the 2 seconds).
-- `go` starts at the first point (or carries on from where you are after you took the controls), `go 3` starts at
-  the third point, `manual` hands the ship back and ends the route. The script's header lists the rest.
+- `go` flies on from where the ship is on the list. While you fly by hand the script counts the points you reach and
+  leave, and on `go` it also looks which leg the ship is on (for a point passed wide, or while the block was off). The
+  planner moves its own route to the same point. `go 1` starts over, `go 3` starts at the third point. After it
+  arrives, or with a new list, `go` starts at the first point. `manual` hands the ship back. The script's header lists the rest.
 - `throttle` (a hotbar slot) is for flying the route yourself: you point the ship with the flight cues, and the script
   sets the fusion drives' thrust override to the recommended burn. Pointed at the next point it burns at the list's
   burn %, then drops to 0 at top speed or when it's time to flip. Pointed against your travel it brakes at the % that

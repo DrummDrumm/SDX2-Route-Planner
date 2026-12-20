@@ -28,7 +28,7 @@ public static class MapHelp
         ("THE ROUTE PLAN",
             "- Top speed, and thrust caps for the burn and for the brake. A lower brake cap starts the flip earlier.\n" +
             "- Set for: < > picks what those three set, the whole route or one leg (the stretch ending at a point), e.g. a lower thrust on the last leg. A leg with its own settings shows (own); ROUTE'S puts it back on the route's. They go in the GPS list as cap, burn and brake on that point's line.\n" +
-            "- Cues: MANUAL shows the flight cues while you fly the route yourself (the line naming the next point, and the nose and burn markers); OFF hides them. While the Route Autopilot flies the ship they show what it is doing, for the list in its block, and the button says AUTOPILOT. The panel at the top adds BRAKE while it is time to brake, and during the script's own brake command; Top panel in the settings (Route tab) turns that panel off and leaves the markers.\n" +
+            "- Cues: MANUAL shows the flight cues while you fly the route yourself (the line naming the next point, and the nose and burn markers); OFF hides them. While the Route Autopilot flies the ship they show what it is doing, for the list in its block, and the button says AUTOPILOT. Run go after flying by hand and the script flies on from where the ship is on its list; the plan here moves to the same point. The panel at the top adds BRAKE while it is time to brake, and during the script's own brake command; Top panel in the settings (Route tab) turns that panel off and leaves the markers.\n" +
             "- On a parabolic route the cues say TURN at each point: hold the nose on the turn's mark (it doesn't move) at the thrust shown until the countdown ends, then fly on straight.\n" +
             "- Detours round worlds, and Keep out of asteroid fields (Route tab), bend the route round what's in the way.\n" +
             "- Route info: the big figures (distance, ETA, top speed, water left on arrival), the burn / coast / brake timeline, then where it goes and stops, how it flies, the burn, flip, water, closing speed and the sector borders it crosses.\n" +
@@ -74,7 +74,7 @@ public static class MapHelp
             "- Saved on your PC: its settings, and the size and gravity well of each planet your game has loaded (so routes go round them from then on).\n" +
             "- It writes to nothing in the world: no block, no Custom Data, not Flip and Burn's list or selection. It only opens and closes Flip and Burn's N list window, " +
             "and the plan leaves it through your clipboard.\n" +
-            "- It hides everything in admin mode and spectator. When you're AFK it is read-only: the route stays current, but no keys, mouse, prompts or copies."),
+            "- It hides everything in admin mode and spectator. When you're AFK it is read-only: the route and the autopilot's cues stay current, but no keys, mouse, prompts or copies."),
 
         ("IF SOMETHING'S WRONG",
             "- No panel, no keys: the world has no Flip and Burn mod, you're in admin mode or spectator, or Only in cockpit is on and you're on foot.\n" +

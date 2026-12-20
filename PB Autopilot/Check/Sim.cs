@@ -245,6 +245,36 @@ namespace PbCheck
         {
             var none = new Vector3D(1e12, 0, 0);
 
+            // points flown by hand, then go: where on the list the ship is
+            {
+                Vector3D S = Vector3D.Zero, A = new Vector3D(1e6, 0, 0), B = new Vector3D(1e6, 1e6, 0), C = new Vector3D(2e6, 1e6, 0);
+                var hl = new List<Nav.Wp> { W(A, 500, "stop"), W(B, 2000, "waypoint"), W(C, 500, "target") };
+                Func<List<Nav.Wp>, Vector3D[], int> hand = (l, way) =>
+                {
+                    int at = 0; double near = double.MaxValue;
+                    for (int i = 1; i < way.Length; i++)
+                        for (int k = 0; k < 400; k++) at = Nav.ByHand(l, way[0], at, Vector3D.Lerp(way[i - 1], way[i], k / 400.0), Vector3D.Lerp(way[i - 1], way[i], (k + 1) / 400.0), ref near);
+                    return at;
+                };
+                var off = new Vector3D(0, 0, 9000);
+                Check(hand(hl, new[] { S, new Vector3D(5e5, 0, 0) }) == 0, "by hand: on the first leg nothing is done");
+                Check(hand(hl, new[] { S, A + off, A + off + new Vector3D(0, 4e5, 0) }) == 1, "by hand: passed 9 km off and left, the first point is done");
+                Check(hand(hl, new[] { S, A - new Vector3D(2e4, 0, 0) }) == 0 && hand(hl, new[] { S, A }) == 0, "by hand: 20 km short of a stop, or at it, it isn't done yet");
+                Check(hand(hl, new[] { S, A, B, (B + C) / 2 }) == 2 && hand(hl, new[] { S, A, B, C, S }) == 2, "by hand: both points done, never past the last");
+                Check(hand(hl, new[] { S, new Vector3D(5e5, 5e5, 0), B, (B + C) / 2 }) == 0, "by hand: a later point isn't counted before the one ahead of it");
+                var loop = new List<Nav.Wp> { W(A, 500, "stop"), W(S, 500, "target") };
+                var still = Vector3D.Zero;
+                Check(Nav.Resync(loop, S, 0, S, still) == 0 && Nav.Resync(loop, B, 0, S, still) == 0, "go: a round trip starts with its first point, at home");
+                Check(Nav.Resync(loop, S, 0, A / 2, new Vector3D(-5000, 0, 0)) == 1 && Nav.Resync(loop, S, 0, A / 2, new Vector3D(5000, 0, 0)) == 0, "go: on the way back it flies home, on the way out on");
+                Check(Nav.Resync(hl, S, 0, A + new Vector3D(3e4, 5e5, 0), still) == 1 && Nav.Resync(hl, S, 0, A + new Vector3D(3e4, 5e5, 0), new Vector3D(0, 9000, 0)) == 1, "go: on the second leg, at rest or under way, it flies to the second point");
+                Check(Nav.Resync(hl, S, 0, (B + C) / 2, still) == 2 && Nav.Resync(hl, S, 1, A / 2, still) == 1, "go: on the last leg it flies to the last point; never back");
+                var P0 = A + new Vector3D(0, 5e5, 0);
+                Check(Nav.Resync(hl, P0, 0, P0, still) == 0, "go: a new list loaded at rest starts at its first point, wherever that is");
+                Check(Nav.Resync(hl, P0, 0, P0 + new Vector3D(0, 1e4, 0), new Vector3D(0, 9000, 0)) == 1, "go: a list loaded under way on its second leg flies on along it");
+                Check(Nav.Resync(hl, S, 0, new Vector3D(-5e5, 5e5, 0), still) == 0 && Nav.Resync(hl, S, 0, A, still) == 0, "go: off every leg, or at the first point, nothing is skipped");
+                Check(Nav.Sum("a") == Nav.Sum("a") && Nav.Sum("a") != Nav.Sum("b"), "storage: a list is told from another");
+            }
+
             // 0) the flight list: read as written by hand, then flown
             {
                 var pts = new List<Nav.Wp>(); double top, burn, brake;

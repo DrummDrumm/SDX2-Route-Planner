@@ -76,7 +76,9 @@ double waterAt, flownAt; float lastThr;
 readonly Nav.Settings settings = new Nav.Settings();
 string target = "", lastCd, state = "idle", msg = "", lastStatus, listSig = "";
 bool wasOver, lowWater = true;
-int lastId, idx, runs;
+int idx, runs;
+Vector3D legStart, handPos; double handAt = -1, near = double.MaxValue; int nearIdx = -1;
+bool done; // the list was flown to its end: the next go flies it again from its first point
 double time, routeMax = 50000, startedAt, thrustCap = 1, brakeCap = 1;
 const double DampenBelow = 50;
 int turnTicks; // runs in a row with turn input (a lone mouse jump, as when a menu opens, isn't a takeover)
@@ -113,15 +115,34 @@ while (turnLog.Count > LogLines) turnLog.RemoveAt(0);
 var s = (Storage ?? "").Split('|');
 if (s.Length >= 3)
 {
-int.TryParse(s[0], out lastId);
 int.TryParse(s[2], out idx);
+legStart = s.Length >= 6 ? new Vector3D(Nav.D(s[3]), Nav.D(s[4]), Nav.D(s[5])) : Me.CubeGrid.WorldVolume.Center;
 if (s[1] == "1" && ReadRoute(Me.CustomData, false) && Blocks()) { flying = true; state = "flying"; msg = "Resumed"; startedAt = -10; }
 else if (s[1] == "2" && ReadRoute(Me.CustomData, false)) { paused = true; state = "manual"; msg = "Pilot took the controls"; }
 else if (s[1] == "3" && ReadRoute(Me.CustomData, false) && Blocks()) { throttling = true; state = "throttle"; msg = "Resumed: matching the recommended burn"; startedAt = -10; }
+else if (s[1] == "0" && s[0] == Nav.Sum(ListText(Me.CustomData))) ReadRoute(Me.CustomData, false);
 }
 Runtime.UpdateFrequency = flying || throttling ? UpdateFrequency.Update10 : UpdateFrequency.Update100;
 }
-public void Save() { Storage = lastId + "|" + (flying && mode == "route" ? "1" : paused ? "2" : throttling ? "3" : "0") + "|" + idx; }
+public void Save()
+{
+Storage = Nav.Sum(listSig) + "|" + (flying && mode == "route" ? "1" : paused ? "2" : throttling ? "3" : "0") + "|" + (done ? 0 : idx)
++ "|" + N(legStart.X, "0") + "|" + N(legStart.Y, "0") + "|" + N(legStart.Z, "0");
+}
+void Watch()
+{
+if (route.Count == 0 || done || throttling || flying && mode == "route") { handAt = -1; return; }
+var p = Me.CubeGrid.WorldVolume.Center;
+if (nearIdx != idx) { nearIdx = idx; near = double.MaxValue; }
+if (handAt >= 0 && time - handAt < 0.1) return;
+int was = idx;
+idx = nearIdx = Nav.ByHand(route, legStart, idx, handAt >= 0 ? handPos : p, p, ref near);
+handPos = p; handAt = time;
+if (idx == was) return;
+if (!flying) msg = "Flown by hand past " + route[idx - 1].Name + ": go flies on to " + route[idx].Name;
+Log("by hand: point " + (idx + 1) + " of " + route.Count + " is next", true);
+lastStatus = null;
+}
 double statusAt = -10, echoAt = -10;
 string echoState, echoMsg, echoText = "";
 public void Main(string arg, UpdateType source)
@@ -129,6 +150,7 @@ public void Main(string arg, UpdateType source)
 time += Runtime.TimeSinceLastRun.TotalSeconds;
 runs++;
 Tags(); // (a string compare unless the block was renamed)
+Watch();
 arg = (arg ?? "").Trim().ToLowerInvariant();
 if (arg == "throttle") { if (throttling) Release("override", "Throttle off", false); else ThrottleOn(); }
 else if (arg.Length > 0 && throttling) Release("override", "Throttle off", false); // any other command takes over from it
@@ -138,8 +160,11 @@ else if (arg == "stop" || arg == "off") Release("stopped", "Stopped by command",
 else if (arg == "go" || arg == "engage" || arg.StartsWith("go "))
 {
 int from = arg.Length > 3 ? (int)Nav.D(arg.Substring(3).Trim()) : 0;
-if (from > 0 || !paused) { if (route.Count == 0) ReadRoute(Me.CustomData, true); idx = Math.Max(0, Math.Min(from - 1, route.Count - 1)); }
-Engage();
+if (ListText(Me.CustomData) != listSig) ReadRoute(Me.CustomData, true); // pasted since the last run
+if (done || from > 0) { idx = 0; legStart = Me.CubeGrid.WorldVolume.Center; }
+done = false;
+if (from > 0) idx = Math.Max(0, Math.Min(from - 1, route.Count - 1));
+Engage(from <= 0);
 }
 else if (arg == "prograde" || arg == "retrograde" || arg == "brake" || arg == "fullstop" || arg == "full stop")
 {
@@ -224,7 +249,7 @@ route.Clear(); route.AddRange(pts);
 target = pts[pts.Count - 1].Name; routeMax = top > 0 ? top : 50000;
 thrustCap = burn > 0 ? Math.Min(1, Math.Max(0.01, burn / 100)) : 1;
 brakeCap = brake > 0 ? Math.Min(1, Math.Max(0.01, brake / 100)) : thrustCap;
-if (reset) idx = 0;
+if (reset) { idx = 0; nearIdx = -1; done = false; legStart = Me.CubeGrid.WorldVolume.Center; }
 idx = Math.Min(idx, route.Count - 1);
 return true;
 }
@@ -298,14 +323,15 @@ foreach (var c in controllers) if (c.IsUnderControl && c.IsFunctional) return c;
 foreach (var c in controllers) if (c.IsFunctional) return c;
 return null;
 }
-void Engage()
+void Engage(bool resync)
 {
 if (route.Count == 0 && !ReadRoute(Me.CustomData, true)) { Release("error", NoList(Me.CustomData), true); return; }
 if (!Blocks()) { Release("error", msg, true); return; }
 var c = Controller();
 c.DampenersOverride = false; // dampeners on = the pilot taking over
+if (resync && !(flying && mode == "route")) idx = Nav.Resync(route, legStart, idx, c.CenterOfMass, c.GetShipVelocities().LinearVelocity);
 mode = "route";
-flying = true; paused = false; handStart = -1; state = "flying"; msg = Heading(route[idx]); startedAt = time;
+flying = true; paused = false; handStart = -1; state = "flying"; msg = Heading(route[idx]) + (resync && idx > 0 ? " (point " + (idx + 1) + ": the ones before it are done)" : ""); startedAt = time;
 velocity.Reset(); water.Reset(); waterAt = flownAt = time; lastThr = 0;
 settings.Observed = 0; settings.Stuck = 0; settings.HoldIdx = -1;
 Runtime.UpdateFrequency = UpdateFrequency.Update10;
@@ -517,7 +543,7 @@ string m = left > 0 ? "Waiting at " + route[idx].Name + ": " + Math.Ceiling(left
 if (m != msg) { if (!msg.StartsWith("Waiting") && !msg.StartsWith("Turning to face")) Log("holding at " + route[idx].Name, true); msg = m; }
 }
 else if (msg.StartsWith("Waiting at ") || msg.StartsWith("Turning to face")) msg = idx < route.Count ? Heading(route[idx]) : "";
-if (last.Arrived) { Release("arrived", "Arrived at " + target, true); return; }
+if (last.Arrived) { done = true; Release("arrived", "Arrived at " + target, true); return; }
 bool over = last.Over > 0;
 if (over)
 {
@@ -657,7 +683,7 @@ var to = at.Pos - p; double dist = to.Length();
 var u = dist > 1 ? to / dist : Vector3D.Zero;
 double closing = Vector3D.Dot(v, u), speed = v.Length();
 last.Dist = dist; last.SpeedNow = speed;
-if (j == route.Count - 1 && speed < DampenBelow && dist < 5000) { Release("arrived", "At " + at.Name + ": dampeners on", true); return; }
+if (j == route.Count - 1 && speed < DampenBelow && dist < 5000) { done = true; Release("arrived", "At " + at.Name + ": dampeners on", true); return; }
 var push = drives[0].WorldMatrix.Backward; // thrusters push the grid along their Backward
 double cap = settings.MaxSpeed > 0 ? Math.Min(settings.MaxSpeed, routeMax) : routeMax;
 double share; string m;
@@ -961,6 +987,54 @@ w.Kind = la > 1 && lb > 1 && Vector3D.Dot(a, b) / (la * lb) > CurveCos ? "curve"
 pts[i] = w;
 }
 }
+public static string Sum(string text)
+{
+uint h = 2166136261;
+foreach (char ch in text) h = unchecked((h ^ ch) * 16777619);
+return h.ToString();
+}
+static double HandReach(List<Wp> route, Vector3D start, int i)
+{
+double leg = Vector3D.Distance(i > 0 ? route[i - 1].Pos : start, route[i].Pos);
+if (i + 1 < route.Count) leg = Math.Min(leg, Vector3D.Distance(route[i].Pos, route[i + 1].Pos));
+return Math.Max(route[i].Arrive, Math.Min(25e3, leg / 4));
+}
+public static int ByHand(List<Wp> route, Vector3D start, int idx, Vector3D q, Vector3D p, ref double near)
+{
+while (idx < route.Count - 1)
+{
+var w = route[idx]; var d = p - q; double l2 = d.LengthSquared(), dw = Vector3D.Distance(p, w.Pos);
+double t = l2 > 1e-6 ? MathHelper.Clamp(Vector3D.Dot(w.Pos - q, d) / l2, 0, 1) : 1;
+near = Math.Min(near, Vector3D.Distance(q + d * t, w.Pos));
+if (dw <= w.Arrive || !(near <= w.Arrive || near < HandReach(route, start, idx) && dw > near * 2)) break;
+idx++; near = double.MaxValue;
+}
+return idx;
+}
+static double OffLine(Vector3D a, Vector3D b, Vector3D p, out bool on)
+{
+var d = b - a; double l2 = d.LengthSquared(), t = l2 > 1 ? Vector3D.Dot(p - a, d) / l2 : 1;
+on = t >= 0 && t < 1;
+return Vector3D.Distance(p, a + d * MathHelper.Clamp(t, 0, 1));
+}
+public static int Resync(List<Wp> route, Vector3D start, int idx, Vector3D p, Vector3D v)
+{
+if (idx >= route.Count - 1 || Vector3D.Distance(p, route[idx].Pos) < route[idx].Arrive) return idx;
+bool moving = v.Length() > 50, on;
+var a = idx > 0 ? route[idx - 1].Pos : start;
+double now = OffLine(a, route[idx].Pos, p, out on), best = double.MaxValue; int to = idx;
+if (on && now < Vector3D.Distance(a, route[idx].Pos) / 10 && (!moving || Along(v, a, route[idx].Pos))) return idx;
+for (int j = idx + 1; j < route.Count; j++)
+{
+Vector3D from = route[j - 1].Pos, end = route[j].Pos;
+double len = Vector3D.Distance(from, end), off = OffLine(from, end, p, out on);
+if (!on || off > len / 10 || Vector3D.Distance(p, end) < Math.Min(25e3, len / 20)) continue;
+if (moving ? !Along(v, from, end) : off > now / 2) continue;
+if (off < best - 1) { best = off; to = j; }
+}
+return to;
+}
+static bool Along(Vector3D v, Vector3D a, Vector3D b) { return Vector3D.Dot(v, b - a) > 0.8 * v.Length() * Vector3D.Distance(a, b); }
 public struct Cmd
 {
 public Vector3D W;      // wanted world angular velocity (rad/s)

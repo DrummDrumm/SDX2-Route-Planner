@@ -111,27 +111,32 @@ internal static class SidePreview
         ownName = ownTarget = fnbName = fnbSeen = null; shipWas = null; awayFromTarget = false;
         padCaptured = false; ui.Focus = -1;
         Seat.Reset(); GridObstacles.Reset();
-        ClearHandOff();
+        shownPlan.Reset(); ClearHandOff();
     }
 
     // ---- the route, for the SDX2 System Map plugin to draw (RouteHandoff) ----
 
     private static double handedAt = -10;
     private static bool handed;
+    private static readonly ShownPlan shownPlan = new ShownPlan();
 
     /// <summary>
     /// Once a second: the route you planned, set where the System Map plugin reads it to draw it (it plans nothing
-    /// itself). Your own plan and your own ship's position only; nothing while the plugin is paused.
+    /// itself). Your own plan and your own ship's position only; nothing in admin mode or spectator.
     /// </summary>
     private static void HandOff(double now)
     {
         if (now - handedAt < 1) return;
         handedAt = now;
-        // the list the autopilot block is flying comes first: that is where the ship is going
+        // the list the autopilot block is flying comes first (that is where the ship is going), until you change the plan
         object[] r = null;
-        if (Snap.HasShip && !PlayGuard.Blocked)
-            r = PbRoute.Flying ? RouteHandoff.Build(PbRoute.List, PbRoute.Next, Snap.ShipPos, DateTime.UtcNow.Ticks)
-                : Path != null ? RouteHandoff.Build(Path, Snap.ShipPos, DateTime.UtcNow.Ticks, Tracker.Bends) : null;
+        if (Snap.HasShip && (!PlayGuard.Blocked || PlayGuard.ViewOnly))
+        {
+            long stamp = DateTime.UtcNow.Ticks;
+            if (shownPlan.Plan(PbRoute.Flying, ShownPlan.Of(PbRoute.List), ShownPlan.Of(Tracker), now) && Path != null)
+                r = RouteHandoff.Build(Path, Snap.ShipPos, stamp, Tracker.Bends);
+            if (r == null && PbRoute.Flying) r = RouteHandoff.Build(PbRoute.List, PbRoute.Next, Snap.ShipPos, stamp);
+        }
         if (r == null) { ClearHandOff(); return; }
         try { AppDomain.CurrentDomain.SetData(RouteHandoff.Key, r); handed = true; } catch { }
     }
@@ -175,8 +180,17 @@ internal static class SidePreview
         routePanel = adding = false;
     }
 
+    /// <summary>What the autopilot block is doing now, the plan set to the point it is at, and the route for the map.
+    /// Reads only, so it goes on while you're AFK (watching it fly).</summary>
+    private static void FollowScript(double now)
+    {
+        PbRoute.Update(now);
+        if (PbRoute.TakeMoved()) Tracker.SyncTo(PbRoute.List, PbRoute.Next);
+        HandOff(now);
+    }
+
     /// <summary>
-    /// Every frame while AFK: your ship and the route keep updating (the route handed to the System Map stays
+    /// Every frame while AFK: your ship, the route and the autopilot block's progress keep updating (the route handed to the System Map stays
     /// current); no input is taken.
     /// </summary>
     public static void ViewUpdate(double now)
@@ -191,6 +205,7 @@ internal static class SidePreview
             Project();
         }
         if (Path != null && Snap.HasShip) Snap.RecordTrack(Snap.ShipPos, now, Path.Distance);
+        FollowScript(now);
     }
 
     /// <summary>Every frame, from Plugin.Update.</summary>
@@ -256,8 +271,7 @@ internal static class SidePreview
         else if (Snap.HasShip) Snap.RecordTrack(Snap.ShipPos, now, Path.Distance);
         CheckArrived();
         GravityWatch.Update(now, Snap);
-        PbRoute.Update(now);
-        HandOff(now);
+        FollowScript(now);
         // reached a detour: say what comes next
         if (Tracker.Next != lastNext)
         {
