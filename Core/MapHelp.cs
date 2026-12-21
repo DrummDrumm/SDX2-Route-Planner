@@ -11,6 +11,7 @@ public static class MapHelp
             "2. Pick a destination: an entry in the list, or one of your saved GPS points (Send to route planner on the terminal's GPS tab).\n" +
             "3. The Route Plan shows the route's figures: distance, ETA, top speed, water use, detours and sector borders.\n" +
             "4. Choose COPY GPS LIST: the plan goes to the clipboard as a list of GPS points. EDIT TEXT shows it first.\n" +
+            "5. To have it flown, paste the list into a programmable block running the Route Autopilot script and run go. The script is on the Steam Workshop: Autopilot script button below, or steamcommunity.com/sharedfiles/filedetails/?id=3857092110 (on SDX2, ask for script access first).\n" +
             "This is a read-only planner: it flies nothing and writes to no block. It only runs in worlds with SDX2's Flip and Burn mod. Elsewhere only this window opens."),
 
         ("THE MAP",

@@ -237,6 +237,8 @@ internal sealed class SettingsScreen : MyGuiScreenBase
             }
         }
         Controls.Add(box);
+        Controls.Add(new MyGuiControlButton(new Vector2(W / 2 - 0.03f, top + h + 0.012f), text: new StringBuilder("Autopilot script"), toolTip: WorkshopLink.Tip,
+            originAlign: MyGuiDrawAlignEnum.HORISONTAL_RIGHT_AND_VERTICAL_TOP, onButtonClick: b => WorkshopLink.Open()));
     }
 
     private void MapPage(MapSettings s, float top, float leftL, float leftC, float rightL, float rightC)
