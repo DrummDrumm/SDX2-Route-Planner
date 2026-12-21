@@ -26,7 +26,7 @@ internal static class FullMapPanel
     private static bool patched, shown, dismissed, grab, empty;
     private static string lastDest, toast;
     private static double nextLook, drawnAt = double.MinValue, toastUntil;
-    private static Box box;
+    private static Box box, infoBox;
 
     private static MyGuiScreenBase FocusedMap()
     {
@@ -53,7 +53,7 @@ internal static class FullMapPanel
         if (map == null && now - drawnAt > 1) Reset();
     }
 
-    public static void Reset() { shown = dismissed = grab = empty = false; lastDest = toast = null; box = default; }
+    public static void Reset() { shown = dismissed = grab = empty = false; lastDest = toast = null; box = infoBox = default; }
 
     private static void Patch(Type t)
     {
@@ -115,7 +115,7 @@ internal static class FullMapPanel
             MapTheme.Current = MapLook() ?? own; // drawn in the map's look; the planner's own theme is put back below
             double now = Plugin.Now;
             drawnAt = now;
-            box = default;
+            box = infoBox = default;
             if (!WorldGate.Active || PlayGuard.Blocked) return;
             if (SidePreview.Path == null) shown = false; // no route, or it was cleared
             else empty = false;
@@ -126,6 +126,27 @@ internal static class FullMapPanel
             bool focus = input != null && MyScreenManager.GetScreenWithFocus() == __instance;
             Cursor(out float mx, out float my);
             ui.Input(canvas, mx, my, focus && input.IsLeftMousePressed(), focus && input.IsNewLeftMousePressed(), focus && input.IsNewLeftMouseReleased());
+            // a route is being flown: its figures on the side away from the Route Plan, and the button that shows them
+            var flown = SidePreview.Info;
+            bool only = flown != null && SidePreview.Path == null; // the list is in the autopilot block, not planned here
+            var set = Plugin.Settings;
+            if (flown != null && !(only && empty && !shown))
+            {
+                float ix = set.PlanSide == 2 ? margin : sw - margin - px * FlightInfo.WidthPx, iw = px * FlightInfo.WidthPx;
+                if (set.FlightInfoMap)
+                {
+                    var ih = flown.Draw(canvas, ui, ix, y, iw, px, set.FlightInfoHud);
+                    infoBox = ih.Panel;
+                    if (ih.Hud) SidePreview.InfoOnHud = !set.FlightInfoHud;
+                    if (ih.Close) { set.FlightInfoMap = false; Plugin.SaveSettings(); }
+                }
+                else
+                {
+                    float fw = canvas.TextWidth("FLIGHT INFO", px) + px * 2.4f;
+                    infoBox = new Box(set.PlanSide == 2 ? margin : sw - margin - fw, y, fw, px * 1.9f);
+                    if (ui.Button(infoBox, "FLIGHT INFO", px, PlanPanel.Go)) { set.FlightInfoMap = true; Plugin.SaveSettings(); }
+                }
+            }
             if (!shown)
             {
                 // the ROUTE PLAN button where the panel goes: brings the panel back (with no route yet, how to pick a
@@ -141,37 +162,45 @@ internal static class FullMapPanel
                 }
                 if (empty)
                 {
-                    var e = PlanPanel.EmptyPlan(ui, x, b.Bottom + px * 0.5f, w, sh, px, null, PickHint);
+                    Box e;
+                    if (only)
+                    {
+                        var ih = flown.Draw(canvas, ui, x, b.Bottom + px * 0.5f, w, px, set.FlightInfoHud, SidePreview.FlownNote);
+                        if (ih.Hud) SidePreview.InfoOnHud = !set.FlightInfoHud;
+                        if (ih.Close) empty = false;
+                        e = ih.Panel;
+                    }
+                    else e = PlanPanel.EmptyPlan(ui, x, b.Bottom + px * 0.5f, w, sh, px, null, PickHint);
                     box = new Box(Math.Min(b.X, e.X), b.Y, Math.Max(b.Right, e.Right) - Math.Min(b.X, e.X), e.Bottom - b.Y);
                 }
                 return;
             }
             var hit = SidePreview.MapRoutePanel(ui, x, y, w, sh, px, out string note);
             box = hit.Panel;
-            if (note != null) { toast = note; toastUntil = now + 4; }
+            if (note != null) { toast = note; toastUntil = now + Math.Max(4, note.Length / 15.0); } // (time to read a long one)
             if (hit.Cancel) { shown = false; dismissed = true; }
-            if (toast != null && now < toastUntil)
-            {
-                var th = MapTheme.Current;
-                float tw = Math.Min(w, canvas.TextWidth(toast, px * 0.9f) + px * 2), ty = box.Bottom + px * 0.5f;
-                canvas.Rect(x, ty, tw, px * 1.7f, th.ApPanel);
-                canvas.Text(toast, x + px, ty + px * 0.38f, px * 0.9f, th.ApText);
-            }
+            if (toast != null && now < toastUntil) PlanPanel.Note(canvas, box, sw, sh, px, toast);
         }
         catch (Exception e) { Plugin.LogThrottled("route plan on the full map failed: " + e); }
         finally { MapTheme.Current = own; }
     }
+
+    /// <summary>The point (screen pixels, as <see cref="Cursor"/>) is on a panel or button of ours as last drawn, or a
+    /// press that began on one is still held: the map shows nothing under it.</summary>
+    public static bool Over(float x, float y) =>
+        WorldGate.Active && !PlayGuard.Blocked && Plugin.Now - drawnAt < 0.5 && (box.W > 0 || infoBox.W > 0)
+        && (grab || box.Contains(x, y) || infoBox.Contains(x, y));
 
     /// <summary>False: the map's own input is skipped this frame (the mouse is the panel's).</summary>
     private static bool BeforeInput()
     {
         try
         {
-            if (box.W <= 0 || !WorldGate.Active || PlayGuard.Blocked) { grab = false; return true; }
+            if (box.W <= 0 && infoBox.W <= 0 || !WorldGate.Active || PlayGuard.Blocked) { grab = false; return true; }
             var input = MyInput.Static;
             if (input == null || input.IsNewKeyPressed(MyKeys.Escape)) return true; // Esc still closes the map
             Cursor(out float mx, out float my);
-            bool over = box.Contains(mx, my);
+            bool over = box.Contains(mx, my) || infoBox.Contains(mx, my);
             if (input.IsNewLeftMousePressed() || input.IsNewRightMousePressed()) grab = over;
             if (grab)
             {

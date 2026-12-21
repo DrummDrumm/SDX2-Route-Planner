@@ -120,6 +120,12 @@ public static class SystemData
         s => new World { Name = s.Name, Parent = FieldParent, Pos = s.Center, Radius = s.Radius }));
     private static World[] fields;
 
+    /// <summary>Every round Nexus sector, for routes that don't change server on the way (the Trojans and the Greeks are the
+    /// ones in <see cref="Fields"/>). The Belt's sector is <see cref="BeltField"/>.</summary>
+    public static World[] SectorZones => sectorZones ?? (sectorZones = Array.ConvertAll(Array.FindAll(Sectors, s => s.Shape == SectorShape.Sphere),
+        s => Array.Find(Fields, f => f.Name == s.Name) ?? new World { Name = s.Name + " sector", Parent = FieldParent, Pos = s.Center, Radius = s.Radius }));
+    private static World[] sectorZones;
+
     /// <summary>The Belt's torus, as what its detours go round (its Pos is Sol's centre, Radius the tube's).</summary>
     public static World BeltField => beltField ?? (beltField = new World { Name = "The Belt", Parent = FieldParent, Pos = Belt.Center, Radius = Belt.Minor });
     private static World beltField;

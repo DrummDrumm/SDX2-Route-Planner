@@ -69,16 +69,88 @@ public static class AutopilotPath
         return (!q.Through || next == list.Points.Count - 1) && V3.Distance(ship, q.Pos) <= Reach(q) && vel.Length < 10;
     }
 
+    /// <summary>The flip rate the script plans with until it has seen the ship turn (rad/s), and the seconds it holds
+    /// back before a flip for a short takeover.</summary>
+    private const double FlipRate = 0.3, Reserve = 2;
+
     /// <summary>
-    /// What the ship is doing on the leg: the plan's phase, but braking once the nose points back along it (the
-    /// autopilot flips by its own reckoning, a little before or after the plan's).
+    /// Where the script points the drives now, and what for, by its own rule (Nav.Steer): the thrust goes the way from
+    /// the velocity it has to the velocity it wants, so a little drift is taken out over the whole burn and the nose
+    /// stays close to the point. (A pilot's mark, <see cref="BurnGuide.Aim"/>, takes the drift out within seconds and
+    /// stood 12 degrees off the autopilot's nose for 0.2 degrees of drift.) aim is zero when it only coasts.
+    /// path: from <see cref="Make"/>. g: gravity (m/s²).
     /// </summary>
-    public static BurnGuide.Phase PhaseOf(RoutePlan leg, V3 ship, V3 vel, V3 nose)
+    public static BurnGuide.Phase Guide(RoutePath path, V3 ship, V3 vel, V3 nose, V3 g, out V3 aim)
     {
-        var phase = BurnGuide.PhaseOf(leg);
-        if (leg == null) return phase;
-        var to = (leg.Target - ship).Normalized;
-        return vel.Dot(to) > 10 && nose.Dot(to) < -0.5 ? BurnGuide.Phase.Brake : phase;
+        aim = V3.Zero;
+        if (path == null || path.Legs.Count == 0 || path.First.MaxAccel <= 0.01) return BurnGuide.Phase.None;
+        var first = path.First;
+        var to = first.Target - ship;
+        if (to.Length < 1) return BurnGuide.Phase.None;
+        var dir = to.Normalized;
+        double sp = vel.Length, cap = first.MaxSpeed * 0.98, closing = vel.Dot(dir);
+        // the most speed it can still slow from for what is ahead: each turn, up to the next stop
+        double back = Math.Acos(Math.Max(-1, Math.Min(1, -nose.Dot(dir))));
+        double flip = back / FlipRate + 2 + 2 * Math.Min(1, sp / 1000) + Math.Min(1, back / 0.5) * (1 + FlipBuffer + Reserve);
+        double speed = cap, along = 0, room = to.Length, end = first.EndSpeed, brake = double.MaxValue;
+        foreach (var l in path.Legs)
+        {
+            along += l.Distance;
+            brake = Math.Min(brake, l.BrakeAccel > 0.01 ? l.BrakeAccel : l.MaxAccel);
+            double a = brake * BrakeShare, w = l.EndSpeed;
+            double can = Math.Max(w, a * (-flip + Math.Sqrt(flip * flip + (2 * along + w * w / a) / a)));
+            if (can < speed) { speed = can; room = along; end = w; }
+            if (w <= 0) break;
+        }
+        var ahead = LookAhead(path, ship, sp);
+        double va = vel.Dot(ahead);
+        var drift = vel - ahead * va;
+        double band = Math.Max(first.MaxAccel * 0.01, sp * 0.004 / 3);
+        bool flipped = closing > 10 && nose.Dot(dir) < -0.5;
+        V3 acc; BurnGuide.Phase phase;
+        if (flipped || speed < cap * 0.999 && va > speed)
+        {
+            // braking: what it takes to be down to the speed at the point, and the drift
+            phase = BurnGuide.Phase.Brake;
+            double need = (va * va - end * end) / (2 * Math.Max(1, room));
+            acc = ahead * -Math.Max(brake * 0.1, Math.Min(brake, need)) - drift / 3 - g;
+        }
+        else if (speed >= cap * 0.999 && va > cap * 0.97)
+        {
+            phase = BurnGuide.Phase.Coast;
+            acc = drift / -3 - g;
+            if (acc.Length < band) return phase;
+        }
+        else
+        {
+            acc = (ahead * speed - vel) / 3 - g;
+            phase = sp > 1 && acc.Dot(vel) < 0 ? BurnGuide.Phase.Brake : BurnGuide.Phase.Burn;
+            if (acc.Length < band) return BurnGuide.Phase.Coast;
+        }
+        aim = acc.Normalized;
+        return phase;
+    }
+
+    /// <summary>The way to the point; on a gentle curve (through points bending under 25 degrees, which the script flies as
+    /// one) to a place 15 s ahead along the route.</summary>
+    private static V3 LookAhead(RoutePath path, V3 ship, double speed)
+    {
+        int i = path.Next, n = path.Waypoints.Count;
+        V3 P(int k) => k < n ? path.Waypoints[k].Pos : path.Target;
+        bool Bends(int k) => k < n && path.Legs[k - path.Next].EndSpeed > 0 && (P(k) - (k > 0 ? P(k - 1) : ship)).Normalized.Dot((P(k + 1) - P(k)).Normalized) > 0.906;
+        var dir = (P(i) - ship).Normalized;
+        if (!Bends(i)) return dir;
+        var a = i > 0 ? P(i - 1) : ship; var seg = P(i) - a; double len = seg.Length;
+        if (len < 1) return dir;
+        double s0 = Math.Max(0, Math.Min(len, (ship - a).Dot(seg) / len)), left = Math.Max(speed * 15, 8000) - (len - s0);
+        var look = left <= 0 ? a + seg / len * (len + left) : P(i);
+        for (int k = i; left > 0 && Bends(k); k++)
+        {
+            var u = P(k + 1) - P(k); double ul = u.Length;
+            look = ul >= left ? P(k) + u / ul * left : P(k + 1);
+            left -= ul;
+        }
+        return V3.Distance(look, ship) > 1 ? (look - ship).Normalized : dir;
     }
 
     private static string NameOf(List<FlightList.Point> pts, int i) => string.IsNullOrEmpty(pts[i].Name) ? "Point " + (i + 1) : pts[i].Name;

@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using Sandbox;
 using VRage.Input;
 
@@ -37,49 +38,86 @@ internal static class GamePad
     public static bool BReleased => Active && Gui(MyControlsGUI.CANCEL, MyControlStateType.NEW_RELEASED);
     public static bool BDown => Active && Gui(MyControlsGUI.CANCEL, MyControlStateType.PRESSED);
 
-    /// <summary>The controller's shortcuts: RB + Select = the full map, LB + Select = the N list with the Route Plan.</summary>
-    public enum Shortcut { None, Plan }
+    private static readonly Dictionary<string, MyJoystickButtonsEnum> byName = new Dictionary<string, MyJoystickButtonsEnum>();
+    private static MyJoystickButtonsEnum[] allButtons;
 
-    /// <summary>
-    /// Select (View / Back, the game's J07) went down this update with RB (J06) or LB (J05) held, and not both. Read
-    /// from the buttons themselves, whatever the game has bound to them.
-    /// </summary>
-    public static Shortcut Pressed()
+    /// <summary>Every button the game reads (not None).</summary>
+    public static MyJoystickButtonsEnum[] AllButtons => allButtons ??= Array.FindAll((MyJoystickButtonsEnum[])Enum.GetValues(typeof(MyJoystickButtonsEnum)), b => b != MyJoystickButtonsEnum.None);
+
+    /// <summary>The game's button for a <see cref="PadCombo"/> name; None if it has no such button.</summary>
+    public static MyJoystickButtonsEnum Button(string name)
     {
-        try
-        {
-            var i = MyInput.Static;
-            if (i == null || !i.IsJoystickConnected() || !i.IsJoystickButtonNewPressed(MyJoystickButtonsEnum.J07)) return Shortcut.None;
-            bool lb = i.IsJoystickButtonPressed(MyJoystickButtonsEnum.J05), rb = i.IsJoystickButtonPressed(MyJoystickButtonsEnum.J06);
-            return lb && !rb ? Shortcut.Plan : Shortcut.None;
-        }
-        catch (Exception e) { Plugin.LogThrottled("controller read failed: " + e.Message); return Shortcut.None; }
+        if (name == null) return MyJoystickButtonsEnum.None;
+        if (!byName.TryGetValue(name, out var b)) byName[name] = b = Enum.TryParse(name, out MyJoystickButtonsEnum e) ? e : MyJoystickButtonsEnum.None;
+        return b;
     }
 
-    private static bool selectHeld;
-
     /// <summary>
-    /// From the game screen's input, each update: Select went down with RB or LB held (one of the shortcuts above) and
-    /// hasn't been let go yet, plus the update it comes up in. The game screen skips its input meanwhile, so the
-    /// game's own Select action (the control panel) doesn't open as well, whether it acts on the press or the release.
+    /// The binding's last button went down this update with its other buttons held and no other button held, read from
+    /// the buttons themselves, whatever the game has bound to them (LB+View doesn't fire on LB+RB+View).
     /// </summary>
-    public static bool SelectShortcutHeld()
+    public static bool Pressed(PadCombo c)
     {
         try
         {
             var i = MyInput.Static;
-            if (i == null || !i.IsJoystickConnected()) return selectHeld = false;
-            bool select = i.IsJoystickButtonPressed(MyJoystickButtonsEnum.J07);
-            if (i.IsJoystickButtonNewPressed(MyJoystickButtonsEnum.J07))
-            {
-                bool lb = i.IsJoystickButtonPressed(MyJoystickButtonsEnum.J05), rb = i.IsJoystickButtonPressed(MyJoystickButtonsEnum.J06);
-                selectHeld = lb != rb;
-            }
-            bool was = selectHeld;
-            if (!select) selectHeld = false;
+            if (c == null || c.IsNone || i == null || !i.IsJoystickConnected()) return false;
+            var last = Button(c.Last);
+            if (last == MyJoystickButtonsEnum.None || !i.IsJoystickButtonNewPressed(last)) return false;
+            foreach (var b in AllButtons)
+                if (i.IsJoystickButtonPressed(b) != (Array.IndexOf(c.Buttons, b.ToString()) >= 0)) return false;
+            return true;
+        }
+        catch (Exception e) { Plugin.LogThrottled("controller read failed: " + e.Message); return false; }
+    }
+
+    private static MyJoystickButtonsEnum held;
+
+    /// <summary>
+    /// From the game screen's input, each update: one of the plugin's controller bindings went down and its last button
+    /// hasn't been let go yet, plus the update it comes up in. The game screen skips its input meanwhile, so the game's own
+    /// action on that button (View: the control panel) doesn't happen as well, whether it acts on the press or the release.
+    /// </summary>
+    public static bool ChordHeld(IEnumerable<PadCombo> binds)
+    {
+        try
+        {
+            var i = MyInput.Static;
+            if (i == null || !i.IsJoystickConnected()) { held = MyJoystickButtonsEnum.None; return false; }
+            foreach (var c in binds) if (Pressed(c)) held = Button(c.Last);
+            bool was = held != MyJoystickButtonsEnum.None;
+            if (was && !i.IsJoystickButtonPressed(held)) held = MyJoystickButtonsEnum.None;
             return was;
         }
-        catch { return selectHeld = false; }
+        catch { held = MyJoystickButtonsEnum.None; return false; }
+    }
+
+    /// <summary>The buttons held now.</summary>
+    public static List<string> Held()
+    {
+        var l = new List<string>();
+        try
+        {
+            var i = MyInput.Static;
+            if (i == null || !i.IsJoystickConnected()) return l;
+            foreach (var b in AllButtons) if (i.IsJoystickButtonPressed(b)) l.Add(b.ToString());
+        }
+        catch { }
+        return l;
+    }
+
+    /// <summary>The buttons that went down this update.</summary>
+    public static List<string> NewPressed()
+    {
+        var l = new List<string>();
+        try
+        {
+            var i = MyInput.Static;
+            if (i == null || !i.IsJoystickConnected()) return l;
+            foreach (var b in AllButtons) if (i.IsJoystickButtonNewPressed(b)) l.Add(b.ToString());
+        }
+        catch { }
+        return l;
     }
 
     /// <summary>B (the game's J02) went down this update, read from the button itself: closes what Esc closes.</summary>

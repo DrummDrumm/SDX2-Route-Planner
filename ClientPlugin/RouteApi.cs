@@ -13,7 +13,7 @@ namespace SDX2_RoutePlanner;
 public static class RouteApi
 {
     /// <summary>Goes up when a member changes meaning; members are only ever added within a version.</summary>
-    public const int Version = 3;
+    public const int Version = 4;
 
     /// <summary>The most stops in one call (the destination and eight waypoints).</summary>
     public const int MaxStops = RouteEstimate.MaxStops;
@@ -100,6 +100,43 @@ public static class RouteApi
             return true;
         }
         catch (Exception e) { Plugin.LogThrottled("RouteApi.Clear failed: " + e); return false; }
+    }
+
+    /// <summary>
+    /// The route being flown now in figures, for a map to show: the autopilot block's list while it flies, else the
+    /// planned route. status: "AUTOPILOT  BRAKE", "MANUAL  BURN"; then rows of label (may be ""), value, and whether it is a
+    /// warning ("Destination", "ETA", "Next", ...: show them as given, in order). False with no route. Worked out at most
+    /// four times a second. Since version 4.
+    /// </summary>
+    public static bool FlightInfo(out string status, out string[] labels, out string[] values, out bool[] warnings)
+    {
+        status = ""; labels = new string[0]; values = new string[0]; warnings = new bool[0];
+        try
+        {
+            if (!WorldGate.Active) return false;
+            var f = SidePreview.Info;
+            if (f == null) return false;
+            status = f.Status;
+            labels = f.Rows.ConvertAll(r => r.Label).ToArray(); values = f.Rows.ConvertAll(r => r.Value).ToArray(); warnings = f.Rows.ConvertAll(r => r.Warn).ToArray();
+            return true;
+        }
+        catch (Exception e) { Plugin.LogThrottled("RouteApi.FlightInfo failed: " + e); return false; }
+    }
+
+    /// <summary>The same figures on the HUD, drawn by the planner: on or off (a map's button switches it). Saved. Since version 4.</summary>
+    public static bool FlightInfoOnHud
+    {
+        get { try { return SidePreview.InfoOnHud; } catch { return false; } }
+        set { try { SidePreview.InfoOnHud = value; } catch (Exception e) { Plugin.LogThrottled("RouteApi.FlightInfoOnHud failed: " + e); } }
+    }
+
+    /// <summary>
+    /// True when the point (screen pixels) is on one of the planner's panels or buttons over the full-screen map, or a press
+    /// that began on one is still held: the map should then not highlight what is under it. Since version 4.
+    /// </summary>
+    public static bool OverMapPanel(float x, float y)
+    {
+        try { return FullMapPanel.Over(x, y); } catch { return false; }
     }
 
     /// <summary>The name the planner gives the next waypoint that has none of its own ("Waypoint 1", "Waypoint 2", ...:

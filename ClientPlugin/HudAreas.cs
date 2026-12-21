@@ -47,10 +47,10 @@ internal static class HudAreas
         return temporary;
     }
 
-    /// <summary>Another plugin (Virtual Displays' HUD tab) moves one of ours: the Route Plan is the only one.</summary>
+    /// <summary>Another plugin (Virtual Displays' HUD tab) moves one of ours: the Route Plan or the flight info.</summary>
     private static void MoveMine(string name, Vector4 rect)
     {
-        try { if (name == "Route panel") SidePreview.MovePlan(rect); } catch (Exception e) { Plugin.LogThrottled("HUD areas: move failed: " + e.Message); }
+        try { SidePreview.MoveArea(name, rect); } catch (Exception e) { Plugin.LogThrottled("HUD areas: move failed: " + e.Message); }
     }
 
     /// <summary>Whether that plugin takes moves of its areas from here.</summary>

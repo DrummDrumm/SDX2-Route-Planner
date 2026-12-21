@@ -100,6 +100,9 @@ internal static class GravityWatch
         catch (Exception e) { Plugin.LogThrottled("gravity watch: " + e.Message); }
     }
 
+    /// <summary>Natural gravity at p, m/s², as a vector.</summary>
+    public static V3 At(V3 p) { var g = MyGravityProviderSystem.CalculateNaturalGravityInPoint(new Vector3D(p.X, p.Y, p.Z)); return new V3(g.X, g.Y, g.Z); }
+
     private static double G(V3 p) => MyGravityProviderSystem.CalculateNaturalGravityInPoint(new Vector3D(p.X, p.Y, p.Z)).Length();
 
     /// <summary>

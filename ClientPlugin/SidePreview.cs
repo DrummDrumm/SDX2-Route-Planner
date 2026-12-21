@@ -108,7 +108,7 @@ internal static class SidePreview
         lastNext = -1;
         routePanel = adding = false;
         FullMapPanel.Reset();
-        ownName = ownTarget = fnbName = fnbSeen = null; shipWas = null; awayFromTarget = false;
+        info = null; infoAt = bordersAt = -10; ownName = ownTarget = fnbName = fnbSeen = null; shipWas = null; awayFromTarget = false;
         padCaptured = false; ui.Focus = -1;
         Seat.Reset(); GridObstacles.Reset();
         shownPlan.Reset(); ClearHandOff();
@@ -167,6 +167,7 @@ internal static class SidePreview
         ApplyQuality(s.Ultra);
         Tracker.Avoid = s.AvoidBodies;
         Tracker.AvoidFields = s.AvoidFields;
+        Tracker.AvoidSectors = s.AvoidSectors;
         RouteExport.Offset = s.OffsetKm * 1000;
     }
 
@@ -348,7 +349,7 @@ internal static class SidePreview
         var input = MyInput.Static;
         if (input == null || !KeysFree()) return;
         // each binding fires only with exactly its modifiers, so plain M stays the game's symmetry key
-        if (Binds.Copy.Pressed()) Notify(CopyPlan(out bool ok), ok);
+        if (Binds.Copy.Pressed() || GamePad.Pressed(Binds.PadCopy)) Notify(CopyPlan(out bool ok), ok);
         else if (Binds.Plan.Pressed())
         {
             // again with the list and the panel up: close them (as N does)
@@ -356,11 +357,8 @@ internal static class SidePreview
             else if (routePanel) routePanel = adding = false; // the Route Plan up without the list: put it away
             else PlanKey();
         }
-        else switch (GamePad.Pressed())
-        {
-            // again with the list up: close it (as N does)
-            case GamePad.Shortcut.Plan: if (navOpen) { closingSelf = true; FlipAndBurnLink.CloseNavMenu(); } else PlanKey(); break;
-        }
+        // the controller's: again with the list up, close it (as N does)
+        else if (GamePad.Pressed(Binds.PadPlan)) { if (navOpen) { closingSelf = true; FlipAndBurnLink.CloseNavMenu(); } else PlanKey(); }
     }
 
     /// <summary>
@@ -669,7 +667,7 @@ internal static class SidePreview
         if (stops != null) foreach (var s in stops) pts.Add(new V3(s.X, s.Y, s.Z));
         var like = new RouteTracker
         {
-            Avoid = Tracker.Avoid, AvoidFields = Tracker.AvoidFields, Clearance = Tracker.Clearance, ArriveRadius = Tracker.ArriveRadius, Obstacles = Tracker.Obstacles,
+            Avoid = Tracker.Avoid, AvoidFields = Tracker.AvoidFields, AvoidSectors = Tracker.AvoidSectors, Clearance = Tracker.Clearance, ArriveRadius = Tracker.ArriveRadius, Obstacles = Tracker.Obstacles,
             AccelScale = Limits.ThrustFraction(), BrakeScale = Limits.BrakeFraction(), SpeedCap = Limits.MaxSpeed, Curved = Limits.Parabolic,
         };
         return RouteEstimate.Make(like, pts, Snap.ShipPos, Snap.ShipVel, Snap.MaxAccel, Snap.MaxSpeed, ShipMass(), extraMassKg, Snap.Water, Snap.WaterCap, Snap.WaterRate, out r);
@@ -885,6 +883,7 @@ internal static class SidePreview
         if (detoursBack) Tracker.Skipped.Clear();
         Tracker.Avoid = Plugin.Settings.AvoidBodies;
         Tracker.AvoidFields = Plugin.Settings.AvoidFields;
+        Tracker.AvoidSectors = Plugin.Settings.AvoidSectors;
         RouteExport.Offset = Plugin.Settings.OffsetKm * 1000;
         if (Snap.HasShip) Tracker.Replan(Snap.ShipPos);
         Snap.Track.Clear();
@@ -945,7 +944,11 @@ internal static class SidePreview
         float w = full.Width, h = full.Height;
         if (w <= 0 || h <= 0) return;
         bool drawn = Plugin.Now - hudDrawnAt < 0.5;
-        if (!temporary) return; // nothing of ours is on the HUD all the time
+        if (!temporary)
+        {
+            if (Plugin.Settings.FlightInfoHud) AddArea(list, InfoArea, InfoBox(w, h), drawn && infoUp, w, h);
+            return;
+        }
         AddArea(list, "Route panel", PlanArea(w, h), drawn && routeUp, w, h);
     }
 
@@ -1026,8 +1029,11 @@ internal static class SidePreview
 
     private static Box panelBox; // the route panel this frame
 
+    /// <summary>Under the figures where the Route Plan would be, when only the autopilot block has a route.</summary>
+    public const string FlownNote = "From the autopilot block. Pick a destination to plan another.";
+
     /// <summary>What the ship is to do now on the route: the turn step (or null), the leg, the leg with its slack, the phase.</summary>
-    private struct CueStep { public BurnGuide.Step Step; public RoutePlan Real, Leg; public BurnGuide.Phase Phase; }
+    private struct CueStep { public BurnGuide.Step Step; public RoutePlan Real, Leg; public BurnGuide.Phase Phase; public V3 Aim; }
 
     private static CueStep StepNow(RoutePath path, bool autopilot)
     {
@@ -1040,7 +1046,7 @@ internal static class SidePreview
         c.Leg = turning ? null // with a pilot's slack, or the autopilot's own
             : autopilot ? BurnGuide.Padded(c.Real, Snap.ShipPos, Snap.ShipVel, AutopilotPath.FlipBuffer, AutopilotPath.BrakeShare)
             : BurnGuide.Padded(c.Real, Snap.ShipPos, Snap.ShipVel);
-        c.Phase = turning ? BurnGuide.Phase.Turn : autopilot ? AutopilotPath.PhaseOf(c.Leg, Snap.ShipPos, Snap.ShipVel, Snap.ShipFwd) : BurnGuide.PhaseOf(c.Leg);
+        c.Phase = turning ? BurnGuide.Phase.Turn : autopilot ? AutopilotPath.Guide(path, Snap.ShipPos, Snap.ShipVel, Snap.ShipFwd, GravityWatch.At(Snap.ShipPos), out c.Aim) : BurnGuide.PhaseOf(c.Leg);
         return c;
     }
 
@@ -1059,7 +1065,7 @@ internal static class SidePreview
         var from = step != null ? step.From : autopilot ? Snap.ShipPos : n > 0 && n - 1 < path.Waypoints.Count ? path.Waypoints[n - 1].Pos : Tracker.PlanFrom;
         var to = step != null ? step.To : n < path.Waypoints.Count ? path.Waypoints[n].Pos : path.Target;
         double accel = turning ? 0 : phase == BurnGuide.Phase.Brake && leg.BrakeAccel > 0 ? leg.BrakeAccel : leg.MaxAccel;
-        var aim = turning ? step.Turn.Heading : BurnGuide.Aim(from, to, Snap.ShipPos, Snap.ShipVel, accel, phase);
+        var aim = turning ? step.Turn.Heading : autopilot ? cue.Aim : BurnGuide.Aim(from, to, Snap.ShipPos, Snap.ShipVel, accel, phase);
         if (aim.LengthSq < 0.5) return false;
         var proj = cam.ProjectionMatrix;
         float margin = px * 2.5f, foot = sh * 0.21f; // edge marks stay above the game's toolbar and gauges
@@ -1193,6 +1199,78 @@ internal static class SidePreview
         ManualGuide.Line(canvas, sw, sh * hs.HudY, px * 0.9f * hs.HudSize, text, sub, sw * hs.HudX, sh, head: "AUTOPILOT", status: "BRAKE");
     }
 
+    // ---- the route in flight, in figures (FlightInfo) ----
+
+    private const string InfoArea = "Flight info";
+    private static FlightInfo info;
+    private static double infoAt = -10, bordersAt = -10;
+    private static List<(V3 Pos, SystemData.Sector From, SystemData.Sector To)> borders;
+    private static bool infoUp;
+
+    /// <summary>The route being flown now: the autopilot block's list while it flies, else the planned route. Null with
+    /// neither. Worked out four times a second at most.</summary>
+    public static FlightInfo Info
+    {
+        get
+        {
+            double now = Plugin.Now;
+            if (now - infoAt < 0.25 && now >= infoAt) return info;
+            infoAt = now; info = null;
+            if (!Snap.HasShip || PbRoute.Braking || PlayGuard.Blocked && !PlayGuard.ViewOnly) return null;
+            bool byPb = PbRoute.Flying;
+            var p = byPb ? PbRoute.CuePath(Snap.ShipPos, Snap.ShipVel, Snap.MaxAccel, Snap.MaxSpeed) : Path;
+            if (p == null || p.Legs.Count == 0) return null;
+            if (now - bordersAt > 1 || now < bordersAt) { bordersAt = now; borders = FlightInfo.Borders(p, Snap.ShipPos); }
+            return info = FlightInfo.Make(p, Snap, StepNow(p, byPb).Phase, byPb, borders);
+        }
+    }
+
+    /// <summary>The readout on the HUD, switched from the map or the settings.</summary>
+    public static bool InfoOnHud
+    {
+        get => Plugin.Settings.FlightInfoHud;
+        set { if (Plugin.Settings.FlightInfoHud == value) return; Plugin.Settings.FlightInfoHud = value; Plugin.SaveSettings(); }
+    }
+
+    private static Box InfoBox(float sw, float sh)
+    {
+        var s = Plugin.Settings;
+        float px = PlanPx(sh) * 0.85f * s.InfoSize, w = px * FlightInfo.WidthPx, h = Info?.Height(px, false) ?? px * 18;
+        return new Box(Math.Max(0, Math.Min(sw - w, s.InfoX * sw)), Math.Max(0, Math.Min(sh - h, s.InfoY * sh)), w, h);
+    }
+
+    private static void DrawInfo(float sw, float sh)
+    {
+        var f = Info;
+        if (f == null) return;
+        var b = InfoBox(sw, sh);
+        f.Draw(canvas, null, b.X, b.Y, b.W, b.W / FlightInfo.WidthPx);
+        infoUp = true;
+    }
+
+    /// <summary>One of our areas dragged or sized in a screen layout (this plugin's settings, or Virtual Displays' HUD tab).</summary>
+    public static void MoveArea(string name, VRageMath.Vector4 rect)
+    {
+        if (name == "Route panel") { MovePlan(rect); return; }
+        if (name != InfoArea) return;
+        var full = MyGuiManager.GetFullscreenRectangle();
+        if (full.Width <= 0 || full.Height <= 0) return;
+        var s = Plugin.Settings;
+        s.InfoSize = Math.Max(0.6f, Math.Min(1.8f, rect.Z * full.Width / (PlanPx(full.Height) * 0.85f * FlightInfo.WidthPx)));
+        s.InfoX = Math.Max(0f, Math.Min(0.95f, rect.X));
+        s.InfoY = Math.Max(0f, Math.Min(0.95f, rect.Y));
+        Plugin.SaveSettings();
+    }
+
+    /// <summary>One of our areas back where it was made to go.</summary>
+    public static void AreaHome(string name)
+    {
+        if (name == "Route panel") { PlanBesideList(); return; }
+        var s = Plugin.Settings; var d = new MapSettings();
+        s.InfoX = d.InfoX; s.InfoY = d.InfoY; s.InfoSize = d.InfoSize;
+        Plugin.SaveSettings();
+    }
+
     /// <summary>Nothing but the game view is up: no pause menu, terminal, settings window or other screen over it.</summary>
     private static bool GameViewClear()
     {
@@ -1231,12 +1309,15 @@ internal static class SidePreview
         if (hadCues && !cuesSet) { cuesSet = true; ClearCues(); }
         if (!noseDrawn && clear && CrosshairHidden && !navOpen) DrawNose(sw, sh, px * Plugin.Settings.HudSize);
 
+        infoUp = false;
+        if (clear && !navOpen && Plugin.Settings.FlightInfoHud) DrawInfo(sw, sh);
+
         if (PlayGuard.Blocked) return; // AFK: no prompts or buttons
         var list = SideLayout.FnbList(sw, sh);
         if (path == null)
         {
             // no destination yet: the Route Plan panel is there all the same, saying what to do
-            if (navOpen) { float epx = px * Plugin.Settings.PlanScale; PlanPlace(list, sw, sh, epx, out float ex, out float ey, out float ew); panelBox = PlanPanel.EmptyPlan(ui, ex, ey, ew, sh, epx, k); }
+            if (navOpen) { float epx = px * Plugin.Settings.PlanScale; PlanPlace(list, sw, sh, epx, out float ex, out float ey, out float ew); panelBox = Info is FlightInfo flown ? flown.Draw(canvas, null, ex, ey, ew, epx, note: FlownNote).Panel : PlanPanel.EmptyPlan(ui, ex, ey, ew, sh, epx, k); }
             return;
         }
         float y = navOpen ? list.Bottom + px * 0.8f : sh * 0.72f;

@@ -53,7 +53,11 @@ public static class DetourPlanner
     /// </summary>
     public static double Floor(SystemData.World w, V3 a, V3 b, double clearance)
     {
-        if (w.IsField) return Math.Min(V3.Distance(a, w.Pos), V3.Distance(b, w.Pos)) < w.Radius + FieldGap ? double.NaN : w.Radius + FieldGap;
+        if (w.IsField)
+        {
+            double out_ = Math.Min(V3.Distance(a, w.Pos), V3.Distance(b, w.Pos)) - w.Radius; // (an end just outside it: kept out by less)
+            return out_ <= 0 ? double.NaN : w.Radius + Math.Min(FieldGap, out_ * 0.8);
+        }
         double low = Math.Min(V3.Distance(a, w.Pos), V3.Distance(b, w.Pos));
         if (low < Top(w)) return double.NaN;
         if (w.IsObstacle) return w.Radius;
@@ -221,11 +225,11 @@ public static class DetourPlanner
     /// left straight outward first, then gone round when the way ahead passes through it.
     /// </summary>
     public static List<Waypoint> Plan(V3 start, V3 target, string targetName, double clearance = RoutePlan.DefaultClearance, IList<SystemData.World> obstacles = null,
-        ICollection<string> ignore = null, bool fields = false)
+        ICollection<string> ignore = null, bool fields = false, bool sectors = false)
     {
         var all = new List<SystemData.World>(SystemData.RouteWorlds);
         if (obstacles != null) all.AddRange(obstacles);
-        if (fields) all.AddRange(SystemData.Fields);
+        if (sectors) all.AddRange(SystemData.SectorZones); else if (fields) all.AddRange(SystemData.Fields);
         var pts = new List<(V3 Pos, SystemData.World Around)>();
         var skip = new HashSet<SystemData.World>();
         // a world picked itself is never gone round; one you take off from or land on is, from a point above the ground
@@ -238,8 +242,8 @@ public static class DetourPlanner
         {
             if (ignore != null && w.Name != null && ignore.Contains(w.Name)) { skip.Add(w); continue; } // detours you removed: flown straight past
             if (w == sol) continue;
-            // an asteroid field you start or end in can't be kept out of: flown through
-            if (w.IsField) { if (V3.Distance(start, w.Pos) < w.Radius + FieldGap || V3.Distance(target, w.Pos) < w.Radius + FieldGap) skip.Add(w); continue; }
+            // an asteroid field or a sector you start or end in can't be kept out of: flown through
+            if (w.IsField) { if (V3.Distance(start, w.Pos) <= w.Radius || V3.Distance(target, w.Pos) <= w.Radius) skip.Add(w); continue; }
             if (w.IsObstacle)
             {
                 bool atStart = V3.Distance(start, w.Pos) < Top(w), atEnd = V3.Distance(target, w.Pos) < Top(w);
@@ -252,6 +256,10 @@ public static class DetourPlanner
             if (OnGround(w, start)) { upFrom = w; s = Climb(w, start, target, clearance); }
             if (OnGround(w, target)) { downTo = w; e = Climb(w, target, start, clearance); }
         }
+        // a world inside a field or sector that is gone round needs no detour of its own: its corner would lead in there
+        var inside = fields || sectors ? all.FindAll(w => !w.IsField && !w.IsObstacle && !skip.Contains(w)
+            && all.Exists(z => z.IsField && !skip.Contains(z) && V3.Distance(z.Pos, w.Pos) < z.Radius)) : new List<SystemData.World>();
+        foreach (var w in inside) skip.Add(w);
         V3 solOut = outOfSol ? Out(sol, s, target) : s;
         Solve(all, solOut, e, clearance, skip, 0, pts);
         if (outOfSol) pts.Insert(0, (solOut, sol));
@@ -265,8 +273,17 @@ public static class DetourPlanner
         if (upFrom != null && (pts.Exists(q => q.Around == upFrom) || Creeps(upFrom, start, pts.Count > 0 ? pts[0].Pos : e, clearance))) pts.Insert(0, (s, upFrom));
         if (downTo != null && (pts.Exists(q => q.Around == downTo) || Creeps(downTo, target, pts.Count > 0 ? pts[pts.Count - 1].Pos : s, clearance))) pts.Add((e, downTo));
         if (ignore != null && ignore.Count > 0) pts.RemoveAll(q => q.Around?.Name != null && ignore.Contains(q.Around.Name));
-        // across the Belt: over or under its tube, not through it
-        if (fields && (ignore == null || !ignore.Contains(SystemData.BeltField.Name))) pts = OverBelt(start, target, pts);
+        // across the Belt: over or under its tube, not through it; and no detour leads through another field or sector
+        if (fields || sectors) pts = KeepOut(all, skip, ignore == null || !ignore.Contains(SystemData.BeltField.Name), start, target, pts, clearance);
+        // (should a way still lead into one of them, plan round the worlds alone)
+        V3 at = start;
+        for (int i = 0; i <= pts.Count && inside.Count > 0; i++)
+        {
+            V3 to = i < pts.Count ? pts[i].Pos : target;
+            foreach (var w in inside)
+                if (V3.SegmentDistance(at, to, w.Pos, out _) < Floor(w, at, to, clearance)) return Plan(start, target, targetName, clearance, obstacles, ignore);
+            at = to;
+        }
         // low over a world (taking off, landing, a hop between two points by its ground): over its hills, never into them
         pts = OverHills(all, start, target, pts, ignore);
         var list = new List<Waypoint>();
@@ -319,33 +336,69 @@ public static class DetourPlanner
         return res;
     }
 
-    /// <summary>Each leg (start, points, target) that crosses the Belt's tube goes over or under it instead.</summary>
-    private static List<(V3 Pos, SystemData.World Around)> OverBelt(V3 start, V3 target, List<(V3 Pos, SystemData.World Around)> pts)
+    /// <summary>
+    /// Each leg (start, points, target) that goes through a field or sector, or the Belt's tube, goes round it, and the
+    /// legs that makes are looked at again, until none does. Then the points round them that aren't needed are dropped.
+    /// </summary>
+    private static List<(V3 Pos, SystemData.World Around)> KeepOut(List<SystemData.World> all, HashSet<SystemData.World> skip, bool belt, V3 start, V3 target,
+        List<(V3 Pos, SystemData.World Around)> pts, double clearance)
     {
-        var res = new List<(V3 Pos, SystemData.World Around)>();
-        V3 a = start;
-        for (int i = 0; i <= pts.Count; i++)
+        var zones = all.FindAll(w => w.IsField && !skip.Contains(w));
+        for (int round = 0; round < 10 && pts.Count < MaxPoints; round++)
         {
-            V3 b = i < pts.Count ? pts[i].Pos : target;
-            BeltLeg(a, b, 0, res);
-            if (i < pts.Count) res.Add(pts[i]);
-            a = b;
+            var res = new List<(V3 Pos, SystemData.World Around)>(); bool more = false;
+            V3 a = start;
+            for (int i = 0; i <= pts.Count; i++)
+            {
+                V3 b = i < pts.Count ? pts[i].Pos : target;
+                var leg = new List<(V3 Pos, SystemData.World Around)>();
+                if (belt) BeltLeg(a, b, leg, zones);
+                if (leg.Count == 0) Solve(all, a, b, clearance, skip, 0, leg);
+                more |= leg.Count > 0;
+                res.AddRange(leg);
+                if (i < pts.Count) res.Add(pts[i]);
+                a = b;
+            }
+            pts = res;
+            if (!more) break;
         }
-        return res;
+        bool Clean(V3 a, V3 b)
+        {
+            if (belt && !BeltClear(a, b)) return false;
+            foreach (var w in all)
+            {
+                if (skip.Contains(w)) continue;
+                double floor = Floor(w, a, b, clearance);
+                if (!double.IsNaN(floor) && V3.SegmentDistance(a, b, w.Pos, out _) < floor) return false;
+            }
+            return true;
+        }
+        for (int i = 0; i < pts.Count; i++)
+            if (pts[i].Around != null && pts[i].Around.IsField && Clean(i > 0 ? pts[i - 1].Pos : start, i + 1 < pts.Count ? pts[i + 1].Pos : target)) { pts.RemoveAt(i); i = -1; }
+        return pts;
+    }
+    private const int MaxPoints = 24;
+
+    /// <summary>How the line from a to b runs through the Belt's tube: how many times it is in it, and how far in all.</summary>
+    private static int InBelt(V3 a, V3 b, out double length)
+    {
+        const int n = 256;
+        int runs = 0, count = 0; bool was = false;
+        for (int k = 0; k <= n; k++)
+        {
+            bool inside = SystemData.BeltDistance(a + (b - a) * ((double)k / n)) < SystemData.Belt.Minor;
+            if (inside) { count++; if (!was) runs++; }
+            was = inside;
+        }
+        length = V3.Distance(a, b) * count / (n + 1);
+        return runs;
     }
 
-    /// <summary>
-    /// If a to b comes within <see cref="FieldGap"/> of the Belt's tube, the corners round it (added to res): where it comes
-    /// nearest, the tube is near enough a straight pipe, so the leg is gone round its cross-section there (over or under,
-    /// whichever is shorter), then each new leg checked again. Not when an end is in the Belt (it can't be kept out of).
-    /// </summary>
-    private static void BeltLeg(V3 a, V3 b, int depth, List<(V3 Pos, SystemData.World Around)> res)
+    /// <summary>Where the line from a to b comes nearest the Belt tube's middle (0..1 along it), and how near.</summary>
+    private static double BeltNearest(V3 a, V3 b, out double bt)
     {
-        var belt = SystemData.Belt;
-        double m = belt.Minor + FieldGap;
-        if (depth >= 3 || SystemData.BeltDistance(a) < m || SystemData.BeltDistance(b) < m) return;
         const int n = 128;
-        double best = double.MaxValue, bt = 0;
+        double best = double.MaxValue; bt = 0;
         for (int k = 0; k <= n; k++)
         {
             double t = (double)k / n, d = SystemData.BeltDistance(a + (b - a) * t);
@@ -357,10 +410,58 @@ public static class DetourPlanner
             double t1 = lo + (hi - lo) / 3, t2 = hi - (hi - lo) / 3;
             if (SystemData.BeltDistance(a + (b - a) * t1) < SystemData.BeltDistance(a + (b - a) * t2)) hi = t2; else lo = t1;
         }
-        bt = (lo + hi) / 2; best = Math.Min(best, SystemData.BeltDistance(a + (b - a) * bt));
-        if (best >= m) return;
-        // the tube's centreline point nearest the crossing, and the pipe's direction there
+        bt = (lo + hi) / 2;
+        return Math.Min(best, SystemData.BeltDistance(a + (b - a) * bt));
+    }
+
+    /// <summary>
+    /// The line from a to b needs no detour round the Belt: it keeps out of it, or an end is in it and the line goes
+    /// straight out (or in) without a long way through it, and doesn't cross it again somewhere else.
+    /// </summary>
+    private static bool BeltClear(V3 a, V3 b)
+    {
+        double m = SystemData.Belt.Minor + FieldGap, da = SystemData.BeltDistance(a), db = SystemData.BeltDistance(b);
+        if (da >= m && db >= m) return BeltNearest(a, b, out _) >= m;
+        int ends = (da < SystemData.Belt.Minor ? 1 : 0) + (db < SystemData.Belt.Minor ? 1 : 0);
+        int runs = InBelt(a, b, out double inside);
+        return runs <= ends && (ends == 2 && runs == 1 || inside <= ends * 2.4 * SystemData.Belt.Minor);
+    }
+
+    /// <summary>
+    /// If a to b goes through the Belt's tube, the corners round it (added to res): where it comes nearest, the tube is near
+    /// enough a straight pipe, so the leg is gone round its cross-section there (over or under, whichever is shorter and
+    /// leads through no field or sector); KeepOut looks at the new legs again. From a point in the Belt it first leaves
+    /// the tube on the side that makes the whole way shortest; to one, the same at the other end.
+    /// </summary>
+    private static void BeltLeg(V3 a, V3 b, List<(V3 Pos, SystemData.World Around)> res, List<SystemData.World> zones)
+    {
+        if (BeltClear(a, b)) return;
+        var belt = SystemData.Belt;
+        double m = belt.Minor + FieldGap;
+        bool ina = SystemData.BeltDistance(a) < m, inb = SystemData.BeltDistance(b) < m;
         var up = belt.Normal.Normalized;
+        if (ina || inb)
+        {
+            var at = ina ? a : b; var other = ina ? b : a;
+            var r0 = at - belt.Center; var f0 = r0 - up * r0.Dot(up);
+            if (f0.Length < 1) return;
+            var rad = f0.Normalized; var mid = belt.Center + rad * belt.Major;
+            // (judged by the straight line on from the gate, with 1,000 km on top when that still meets the Belt: working
+            // out the whole way for each gate took seconds)
+            double least = double.MaxValue; V3 gate = at; var none = new List<(V3 Pos, SystemData.World Around)>();
+            for (int k = 0; k < 12; k++)
+            {
+                double ang = k * Math.PI / 6;
+                var e = mid + (rad * Math.Cos(ang) + up * Math.Sin(ang)) * (m * 1.01);
+                InBelt(at, e, out double inside);
+                double cost = V3.Distance(at, e) + 2 * inside + Cost(e, none, other, zones) + (BeltClear(e, other) ? 0 : 1000e3);
+                if (cost < least) { least = cost; gate = e; }
+            }
+            res.Add((gate, SystemData.BeltField));
+            return;
+        }
+        BeltNearest(a, b, out double bt);
+        // the tube's centreline point nearest the crossing, and the pipe's direction there
         var rel = a + (b - a) * bt - belt.Center;
         var flat = rel - up * rel.Dot(up);
         if (flat.Length < 1) return;
@@ -368,16 +469,43 @@ public static class DetourPlanner
         var c0 = belt.Center + radial * belt.Major;
         var along = up.Cross(radial);
         V3 Flat(V3 q) => q - along * (q - c0).Dot(along);
-        var corners = Around(Flat(a), Flat(b), c0, m * 1.01);
-        if (corners.Count == 0) return;
-        var prev = a;
-        foreach (var c in corners)
+        List<(V3 Pos, SystemData.World Around)> best = null; double bestCost = double.MaxValue;
+        for (int side = 0; side < 2; side++)
         {
-            BeltLeg(prev, c, depth + 1, res);
-            res.Add((c, SystemData.BeltField));
-            prev = c;
+            var corners = Around(Flat(a), Flat(b), c0, m * 1.01, side == 1);
+            if (corners.Count == 0) continue;
+            var way = new List<(V3 Pos, SystemData.World Around)>();
+            foreach (var c in corners) way.Add((c, SystemData.BeltField));
+            double cost = Cost(a, way, b, zones);
+            if (cost < bestCost) { bestCost = cost; best = way; }
         }
-        BeltLeg(prev, b, depth + 1, res);
+        if (best == null)
+            // an end is over or under the pipe too close for a corner round it: straight over or under the crossing
+            foreach (int over in new[] { 1, -1 })
+            {
+                var way = new List<(V3 Pos, SystemData.World Around)> { (c0 + up * (over * m * 1.01), SystemData.BeltField) };
+                double cost = Cost(a, way, b, zones);
+                if (cost < bestCost) { bestCost = cost; best = way; }
+            }
+        res.AddRange(best);
+    }
+
+    /// <summary>A way's length, with 2,000 km on top for each field or sector a leg goes through and far more for a corner inside one (it can't be gone round from there).</summary>
+    private static double Cost(V3 a, List<(V3 Pos, SystemData.World Around)> way, V3 b, List<SystemData.World> zones)
+    {
+        double cost = 0; var prev = a;
+        for (int i = 0; i <= way.Count; i++)
+        {
+            var p = i < way.Count ? way[i].Pos : b;
+            cost += V3.Distance(prev, p);
+            foreach (var z in zones)
+            {
+                if (V3.SegmentDistance(prev, p, z.Pos, out _) < z.Radius) cost += 2000e3;
+                if (i < way.Count && V3.Distance(p, z.Pos) < z.Radius + FieldGap) cost += 1e9;
+            }
+            prev = p;
+        }
+        return cost;
     }
 
     /// <summary>The unit vector a share t of the way round from u to v (great circle; any way round when they're opposite).</summary>
@@ -450,8 +578,8 @@ public static class DetourPlanner
         Solve(all, prev, b, clearance, skip, depth + 1, output);
     }
 
-    /// <summary>The corners of the shortest path from a to b around a sphere (centre c, radius r), in the a-c-b plane.</summary>
-    public static List<V3> Around(V3 a, V3 b, V3 c, double r)
+    /// <summary>The corners of the shortest path from a to b around a sphere (centre c, radius r), in the a-c-b plane; far: round its other side.</summary>
+    public static List<V3> Around(V3 a, V3 b, V3 c, double r, bool far = false)
     {
         var res = new List<V3>();
         V3 ca = a - c, cb = b - c;
@@ -465,7 +593,7 @@ public static class DetourPlanner
             n = e1.Cross(new V3(0, 1, 0));
             if (n.Length < 1e-6) n = e1.Cross(new V3(1, 0, 0));
         }
-        n = n.Normalized;
+        n = n.Normalized * (far ? -1 : 1);
         var e2 = n.Cross(e1);
         double thetaB = Math.Atan2(cb.Dot(e2), cb.Dot(e1));          // 0..π by the choice of n
         if (thetaB < 0) thetaB += 2 * Math.PI;

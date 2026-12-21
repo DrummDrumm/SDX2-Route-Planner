@@ -109,6 +109,14 @@ internal static class Program
 
         ShipFilePurge();
         SettingsFile();
+        {
+            var pc = PadCombo.Parse("J05+J07");
+            Check(pc.Display == "LB+View" && pc.Last == "J07" && pc.ToString() == "J05+J07" && PadCombo.Parse("lb+view").Equals(pc), "controller binding: LB+View reads and writes as J05+J07");
+            Check(PadCombo.Parse("None").IsNone && PadCombo.Parse("J05+Nope").IsNone && PadCombo.Parse("").ToString() == "None", "controller binding: unbound, and what it can't read");
+            var sf = Path.Combine(Path.GetTempPath(), "rp-pad-" + Guid.NewGuid().ToString("N") + ".ini");
+            new MapSettings { PadCopy = "J06+J01" }.Save(sf); var sl = MapSettings.Load(sf); File.Delete(sf);
+            Check(sl.PadCopy == "J06+J01" && sl.PadPlan == "J05+J07" && sl.PadSettings == "None", "controller binding: saved and read back, LB+View the default");
+        }
         Sectors();
         Burns();
         Crossings();
@@ -272,10 +280,13 @@ internal static class Program
         V3 inner = new V3(6000e3, 0, 0), outer = new V3(11000e3, 0, 0);
         var flatCross = DetourPlanner.Plan(inner, outer, "O", fields: true);
         Check(BeltLowest(inner, flatCross, outer) >= m * 0.9 && flatCross.Count >= 1, "belt: a crossing in its plane goes over it (" + flatCross.Count + " points)");
-        // starting in the Belt (Tycho Station): can't keep out of it, flown as before
+        // starting in the Belt (Tycho Station): straight out of it, and not through it again
         var tycho = Array.Find(SystemData.Stations, x => x.Name == "Tycho Station");
         var fromTycho = DetourPlanner.Plan(tycho.Pos + new V3(0, 0, 10e3), to, "J", fields: true);
-        Check(!fromTycho.Exists(w => w.Around == SystemData.BeltField), "belt: starting in it, no detour round it");
+        V3 tyFrom = tycho.Pos + new V3(0, 0, 10e3);
+        int tyBelt = Crossed(tyFrom, fromTycho, to).Count(s => s.Name == "The Belt"), tyOld = Crossed(tyFrom, DetourPlanner.Plan(tyFrom, to, "J"), to).Count(s => s.Name == "The Belt");
+        double tyMore = RouteLength(tyFrom, fromTycho, to) / V3.Distance(tyFrom, to);
+        Check(tyBelt == 0 && tyMore < 1.15, "belt: starting in it, left and not entered again (" + tyOld + " -> " + tyBelt + " times, " + tyMore.ToString("0.00") + "x the way)");
         // through the Trojans: round the field's sphere
         var tro = Array.Find(SystemData.Fields, f => f.Name == "Trojans");
         V3 ta = tro.Pos + new V3(-4000e3, 0, 0), tb = tro.Pos + new V3(4000e3, 0, 0);
@@ -287,9 +298,65 @@ internal static class Program
         var achilles = Array.Find(SystemData.Stations, x => x.Name == "Achilles Station");
         var toGreek = DetourPlanner.Plan(achilles.Pos + new V3(0, 0, 4000e3), achilles.Pos, "A", fields: true);
         Check(!toGreek.Exists(w => w.Around != null && w.Around.Name == "Greeks"), "greeks: flying to a station in them, not gone round");
+        // to a point in the Belt on its far side, or from one: not through the near side, and only its own stretch
+        var hyg = SystemData.FindWorld("Hygeia").Pos + new V3(0, 20e3, 0); var sat = SystemData.FindWorld("Saturn").Pos + new V3(0, 0, -2600e3);
+        foreach (bool home in new[] { false, true })
+        {
+            V3 fa = home ? hyg : sat, fb = home ? sat : hyg;
+            int before = Crossed(fa, DetourPlanner.Plan(fa, fb, "H"), fb).Count(s => s.Name == "The Belt"), after = Crossed(fa, DetourPlanner.Plan(fa, fb, "H", fields: true), fb).Count(s => s.Name == "The Belt");
+            Check(before == (home ? 1 : 2) && after == (home ? 0 : 1), "belt: " + (home ? "from" : "to") + " a world on its far side, the near side is gone round (entered " + before + " -> " + after + " times)");
+        }
+        SectorChanges();
         // a removed detour (Shift+right-click) stays removed
         var ign = DetourPlanner.Plan(from, to, "J", ignore: new HashSet<string> { "The Belt" }, fields: true);
         Check(!ign.Exists(w => w.Around == SystemData.BeltField), "belt: its detour removed, flown through");
+    }
+
+    /// <summary>The sectors a route enters, in order (not the one it starts in).</summary>
+    private static List<SystemData.Sector> Crossed(V3 start, List<Waypoint> wps, V3 end)
+    {
+        var r = new List<SystemData.Sector>(); var last = SystemData.SectorAt(start); V3 a = start;
+        for (int i = 0; i <= wps.Count; i++)
+        {
+            V3 b = i < wps.Count ? wps[i].Pos : end; int n = (int)Math.Max(50, V3.Distance(a, b) / 10e3);
+            for (int k = 1; k <= n; k++) { var s = SystemData.SectorAt(a + (b - a) * ((double)k / n)); if (s != last) { r.Add(s); last = s; } }
+            a = b;
+        }
+        return r;
+    }
+
+    /// <summary>Trips between random places in every sector: no sector entered that the trip doesn't start or end in.</summary>
+    private static void SectorChanges()
+    {
+        var rnd = new Random(7); double worst = 0, slow = 0, extra = 0; int bad = 0, trips = 0, most = 0, plain = 0, into = 0; string first = "";
+        V3 Dir() { while (true) { var v = new V3(rnd.NextDouble() * 2 - 1, rnd.NextDouble() * 2 - 1, rnd.NextDouble() * 2 - 1); if (v.Length < 1 && v.Length > 0.1) return v; } }
+        V3 Place()
+        {
+            var s = SystemData.Sectors[rnd.Next(SystemData.Sectors.Length)];
+            while (true)
+            {
+                double an = rnd.NextDouble() * 2 * Math.PI;
+                V3 p = s.Shape == SystemData.SectorShape.Sphere ? s.Center + Dir() * (s.Radius * 0.9)
+                    : s.Shape == SystemData.SectorShape.Torus ? new V3(Math.Cos(an), 0, Math.Sin(an)) * 8500e3 + Dir() * 440e3
+                    : new V3(Math.Cos(an), 0, Math.Sin(an)) * (1500e3 + rnd.NextDouble() * 18000e3) + new V3(0, (rnd.NextDouble() - 0.5) * 2000e3, 0);
+                if (SystemData.SectorAt(p) == s && Array.TrueForAll(SystemData.RouteWorlds, w => V3.Distance(p, w.Pos) > w.Radius * 1.15 + 20e3)) return p;
+            }
+        }
+        var sw = new System.Diagnostics.Stopwatch();
+        for (int i = 0; i < 1000; i++)
+        {
+            V3 a = Place(), b = Place(); if (V3.Distance(a, b) < 100e3) continue;
+            trips++;
+            plain += Crossed(a, DetourPlanner.Plan(a, b, "T"), b).Count;
+            sw.Restart(); var w = DetourPlanner.Plan(a, b, "T", fields: true, sectors: true); double ms = sw.Elapsed.TotalMilliseconds;
+            if (i > 5) slow = Math.Max(slow, ms);
+            var c = Crossed(a, w, b); into += c.Count; most = Math.Max(most, w.Count);
+            var ok = new[] { SystemData.SectorAt(a), SystemData.SectorAt(b), SystemData.Sectors[SystemData.Sectors.Length - 1] };
+            var odd = c.FindAll(s => Array.IndexOf(ok, s) < 0); bool again = c.Count > (ok[0] != ok[2] ? 1 : 0) + (ok[1] != ok[2] ? 1 : 0);
+            if (odd.Count > 0 || again) { bad++; if (bad <= 6) first += "\n          " + ok[0].Name + " " + a + " -> " + ok[1].Name + " " + b + ": " + string.Join(", ", c.ConvertAll(s => s.Name)) + " (" + w.Count + " points)" + string.Concat(w.ConvertAll(q => " | " + (q.Around == null ? "-" : q.Around.Name) + q.Pos)); }
+            double more = RouteLength(a, w, b) / V3.Distance(a, b); worst = Math.Max(worst, more); extra += more - 1;
+        }
+        Check(bad == 0, "sectors: " + trips + " trips, " + bad + " with a needless sector change; " + plain + " changes -> " + into + ", " + (extra / trips * 100).ToString("0") + "% longer on average (worst " + worst.ToString("0.0") + "x), " + most + " points at most, slowest plan " + slow.ToString("0.0") + " ms" + first);
     }
 
     private static void Detours()
@@ -934,6 +1001,16 @@ internal static class Program
             Frame(sx0 + 30, by2, false, false, true);
             Check(lim.BrakePct < 60 && Near(lim.ThrustPct, burnBefore, 1e-9), "the brake slider sets only the brake cap " + lim.BrakePct.ToString("0"));
         }
+        {
+            // what a button said: on the screen and beside the panel, also when the panel reaches down to the edge
+            string said = "Pasted 3 points into [ECL] Program - Nav's Custom Data. Starting in 2 seconds (2 autopilot blocks here; this one was used)";
+            foreach (float at in new[] { 20f, 1300f })
+            {
+                var pan = new Box(at, 60, 600, 1000);
+                var nb = PlanPanel.Note(c, pan, 1920, 1080, 20, said);
+                Check(nb.X >= 0 && nb.Right <= 1920 && nb.Y >= 0 && nb.Bottom <= 1080 && nb.H > 40 && (nb.X >= pan.Right || nb.Right <= pan.X), "a button's message is on the screen, beside the panel at " + at);
+            }
+        }
         Check(c.Find("SIGNATURE", 0).X < 0 && c.Find("THRUST", 0).X < 0, "no signature cap in the panel");
         {
             // the Cues row: OFF switches the manual cues off, MANUAL back on; the side already on does nothing
@@ -1401,6 +1478,20 @@ internal static class Program
             Check(st != null && st.HasTurn && !st.InTurn && st.TurnName == "W1" && st.After == "W2" && V3.Distance(st.Real.Target, t1.Entry) < 1
                 && Math.Abs(st.Real.EndSpeed - t1.Speed) < 0.01 && V3.Distance(st.From, a) < 1 && V3.Distance(st.To, t1.Corner) < 1,
                 "hand turn: from the start, fly straight to the first turn's start, arriving at its speed (" + st.Real.EndSpeed.ToString("0") + " m/s)");
+            // between two makings of the path (0.1 s) the aim stays put, drifting sideways at 50 m/s too
+            {
+                var slip = new V3(-t1.In.Z, 0, t1.In.X) * 50; V3 first = V3.Zero; double most = 0;
+                for (int i = 0; i <= 6; i++)
+                {
+                    var at = a + slip * (i / 60.0);
+                    var sn = BurnGuide.TurnStep(pa, at, slip, 10);
+                    var am = BurnGuide.Aim(sn.From, sn.To, at, slip, 10, BurnGuide.Phase.Burn);
+                    if (i == 0) first = am; else most = Math.Max(most, BurnGuide.Angle(first, am));
+                }
+                Check(most < 0.05, "hand turn: the aim mark doesn't shake between updates (" + most.ToString("0.000") + " deg)");
+                var close30 = BurnGuide.Aim(V3.Zero, new V3(1e9, 0, 0), new V3(1e6, 30, 0), new V3(1000, 0, 0), 10, BurnGuide.Phase.Burn);
+                Check(BurnGuide.Angle(close30, new V3(1, 0, 0)) < 1, "burn guide: 30 m off the line barely moves the mark");
+            }
             var s1 = BurnGuide.TurnStep(pa, t1.Entry + t1.In * 1, t1.In * t1.Speed, 10);
             Check(s1 != null && s1.InTurn && Math.Abs(s1.TurnLeft - t1.BurnTime) < 1 && Math.Abs(s1.TurnPct - 100) < 0.5 && BurnGuide.TurnNext(s1).StartsWith("TURN ") && BurnGuide.TurnNext(s1).EndsWith("then on to W2"),
                 "hand turn: at its start, TURN on the heading at full thrust for its whole burn (" + s1.TurnLeft.ToString("0") + " s, " + BurnGuide.TurnNext(s1) + ")");
@@ -1632,10 +1723,26 @@ internal static class Program
                 Check(V3.Distance(BurnGuide.HandLeg(vp2).Target, vAt) < 1, "autopilot cues: to the list's own stop, not short of it");
                 // half way and fast: braking as soon as the nose has come round, whatever the plan says; burning with it ahead
                 var mid = AutopilotPath.Make(FlightList.Parse("GPS:1 stop Far:10000000:0:0:\n"), 0, V3.Zero, new V3(5000, 0, 0), 100, 50000);
-                Check(AutopilotPath.PhaseOf(mid.First, V3.Zero, new V3(5000, 0, 0), new V3(1, 0, 0)) == BurnGuide.Phase.Burn && AutopilotPath.PhaseOf(mid.First, V3.Zero, new V3(5000, 0, 0), new V3(-1, 0, 0)) == BurnGuide.Phase.Brake, "autopilot cues: braking once it has flipped");
+                V3 Aimed(V3 v, V3 nose, out BurnGuide.Phase ph) { var mp = AutopilotPath.Make(FlightList.Parse("GPS:1 stop Far:10000000:0:0:\n"), 0, V3.Zero, v, 100, 50000); ph = AutopilotPath.Guide(mp, V3.Zero, v, nose, V3.Zero, out var am); return am; }
+                V3 fwd = new V3(1, 0, 0);
+                var am1 = Aimed(new V3(5000, 0, 0), fwd, out var ph1); var am2 = Aimed(new V3(5000, 0, 0), fwd * -1, out var ph2);
+                Check(ph1 == BurnGuide.Phase.Burn && am1.X > 0.999 && ph2 == BurnGuide.Phase.Brake && am2.X < -0.99, "autopilot cues: braking once it has flipped");
+                var am3 = Aimed(new V3(20000, 85, 0), fwd, out var ph3);
+                Check(ph3 == BurnGuide.Phase.Burn && BurnGuide.Angle(am3, fwd) < 1, "autopilot cues: a little drift moves the mark a little, as it does the script's nose (" + BurnGuide.Angle(am3, fwd).ToString("0.0") + " deg)");
                 Check(AutopilotPath.Resting(rd, 2, new V3(3000000, 1000000, 100), new V3(1, 0, 0)) && !AutopilotPath.Resting(rd, 2, new V3(3000000, 1000000, 100), new V3(50, 0, 0)) && !AutopilotPath.Resting(rd, 0, new V3(1000000, 0, 0), V3.Zero), "autopilot cues: at rest at a stop, not at a through point");
                 var noThrust = AutopilotPath.Make(rd, 0, V3.Zero, new V3(1000, 0, 0), 0, 0);
                 Check(noThrust != null && noThrust.Legs.Count == rd.Points.Count && noThrust.Distance > 0 && !noThrust.First.HasBurnPlan && AutopilotPath.Make(null, 0, V3.Zero, V3.Zero, 1, 0) == null, "autopilot cues: the HUD line's route without thrust known, none without a list");
+                // two points of a list at one place (a stop, then the detour out from it) don't lose the time to the destination
+                var twice = FlightList.Parse("GPS:1 stop Hygeia:1000000:0:0:\nGPS:2 through Detour:1000000:0:0:\nGPS:3 stop Dock:1000000:0:9000000:\n");
+                var tw = AutopilotPath.Make(twice, 0, V3.Zero, V3.Zero, 100, 50000);
+                Check(tw.Eta > 0 && tw.Legs[1].Eta == 0, "top panel: the ETA is there with two points at one place (" + Fmt.Time(tw.Eta) + ")");
+                Check(ManualGuide.Text("Dock", 0, 3, "A", new V3(1e6, 0, 0), "B", new V3(2e6, 0, 0), V3.Zero, V3.Zero, 1e6, double.NaN, null, out _, true).EndsWith("ETA --"), "top panel: an ETA that isn't known says so");
+                var fs = new MapSnapshot { HasShip = true, ShipVel = new V3(13500, 0, 0), MaxAccel = 100, WaterRate = 1, Water = 500, WaterCap = 1000 };
+                var fi = FlightInfo.Make(tw, fs, BurnGuide.Phase.Brake, true, FlightInfo.Borders(tw, V3.Zero));
+                Check(fi.Status == "AUTOPILOT  BRAKE" && fi.Rows.Exists(r => r.Label == "ETA" && r.Value == Fmt.Time(tw.Eta)) && fi.Rows.Exists(r => r.Label == "Next" && r.Value == "Hygeia (1 of 3)") && fi.Rows.Exists(r => r.Label == "Border"), "flight info: destination, ETA, next point and border");
+                Check(FlightInfo.Make(null, fs, BurnGuide.Phase.None, false, null) == null, "flight info: none without a route");
+                var fc = new MeasureCanvas();
+                Check(Math.Abs(fi.Draw(fc, null, 0, 0, 500, 20).Panel.H - fi.Height(20, false)) < 0.1, "flight info: the panel's height");
                 string stopT = ManualGuide.StopText(1000, 10, out string stopS);
                 Check(stopT.StartsWith("to a stop") && stopT.Contains("about " + Fmt.Time(100)) && !ManualGuide.StopText(1000, 0, out _).Contains("about") && stopS.Contains("full stop"), "top panel: the autopilot's full stop");
                 Check(FlightList.Status("[A Status]\nscript=Route Autopilot\nstate=brake\npoint=0\n", out string brSt, out _) && brSt == "brake", "top panel: the script's brake state is read");
@@ -1788,6 +1895,21 @@ internal static class Program
             Check(mc.Find("DISTANCE", 0).X >= 0 && mc.Find("WAYPOINTS", 0).X < 0 && mc.Find("+ ADD WAYPOINT", 0).X < 0,
                 "the panel draws the route info tiles, and no waypoint list or ADD WAYPOINT");
             bmp.Save(Path.Combine(outDir, "route-plan" + sfx + ".png"), ImageFormat.Png);
+            // the route in flight, as on the full map (with its buttons) and on the HUD
+            using (var fb = new Bitmap(1100, 480))
+            using (var fg = Graphics.FromImage(fb))
+            {
+                fg.Clear(Color.FromArgb(8, 12, 18));
+                var fl = FlightList.Parse("top 20000\nGPS:1 stop Hygeia:5000000:0:0:\nGPS:2 through 900 Detour 1 of 11 - Achilles:5000000:400000:0:\nGPS:3 stop Achilles:5000000:400000:40000000:\n");
+                var fs = new MapSnapshot { HasShip = true, ShipVel = new V3(13500, 0, 0), MaxAccel = 40, WaterRate = 20, Water = 400000, WaterCap = 500000 };
+                var fp = AutopilotPath.Make(fl, 0, V3.Zero, fs.ShipVel, 40, 50000);
+                var ff = FlightInfo.Make(fp, fs, BurnGuide.Phase.Burn, true, FlightInfo.Borders(fp, V3.Zero));
+                var fc = new GdiMapCanvas(fg); var fu = new PanelUi();
+                fu.Input(fc, -1, -1, false, false, false);
+                ff.Draw(fc, fu, 20, 20, 20 * FlightInfo.WidthPx, 20, true);
+                ff.Draw(fc, null, 560, 20, 17 * FlightInfo.WidthPx, 17);
+                fb.Save(Path.Combine(outDir, "flight-info" + sfx + ".png"), ImageFormat.Png);
+            }
         }
         // 4) the flight cues, Minimal and Active
         foreach (var style in new[] { BurnGuide.CueStyle.Minimal, BurnGuide.CueStyle.Active, BurnGuide.CueStyle.Docking })

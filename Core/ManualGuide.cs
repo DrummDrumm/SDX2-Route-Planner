@@ -47,7 +47,7 @@ public static class ManualGuide
         double speed = vel.Length;
         if (speed >= 1) text += "    " + Fmt.Speed(speed);
         if (onTheWay) text += "    " + Names.Short(target) + " " + Fmt.Dist(distLeft);
-        if (eta > 0 && !double.IsInfinity(eta)) text += "    ETA " + Fmt.Time(eta);
+        text += "    ETA " + FlightInfo.Time(eta); // to the destination, always there ("--" when it isn't known)
 
         if (!autopilot && fnbPick != nextName) { sub = "Pick \"" + next + "\" in N" + (afterName != null ? "    then " + Names.Short(afterName) : ""); return text; }
         double t = TimeTo(ship, vel, nextPos), turn = afterName != null ? TurnAngle(ship, nextPos, afterPos) : 0;

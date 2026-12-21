@@ -40,7 +40,7 @@ public static class RouteEstimate
 
         var t = new RouteTracker
         {
-            Avoid = like.Avoid, AvoidFields = like.AvoidFields, Clearance = like.Clearance, ArriveRadius = like.ArriveRadius,
+            Avoid = like.Avoid, AvoidFields = like.AvoidFields, AvoidSectors = like.AvoidSectors, Clearance = like.Clearance, ArriveRadius = like.ArriveRadius,
             Obstacles = like.Obstacles, AccelScale = like.AccelScale, BrakeScale = like.BrakeScale, SpeedCap = like.SpeedCap, Curved = like.Curved,
         };
         int n = stops.Count;

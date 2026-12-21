@@ -46,6 +46,12 @@ public sealed class MapSettings
     public bool FlightCues = true;
     /// <summary>The flight cues' panel at the top of the screen (MANUAL / AUTOPILOT, the next point); off: the markers alone.</summary>
     public bool TopPanel = true;
+    /// <summary>The controller's buttons for the same actions as KeyPlan, KeyCopy and KeySettings (<see cref="PadCombo"/> text).</summary>
+    public string PadPlan = "J05+J07", PadCopy = "None", PadSettings = "None";
+    /// <summary>The route-in-flight readout, on the HUD and on the System Map's full map (its FLIGHT INFO button).</summary>
+    public bool FlightInfoHud, FlightInfoMap = true;
+    /// <summary>The HUD readout's top left as fractions of the display, and its size.</summary>
+    public float InfoX = 0.015f, InfoY = 0.28f, InfoSize = 1f;
     /// <summary>The cues' style: Minimal, Active or Docking (BurnGuide.CueStyle).</summary>
     public string CueStyle = "Minimal";
     /// <summary>What the copy key and buttons put on the clipboard: FlightList, Navos or Gps (RoutePrint.Format).</summary>
@@ -101,6 +107,8 @@ public sealed class MapSettings
     public bool AvoidBodies = true;
     /// <summary>Detours also keep out of the asteroid fields (over or under the Belt, round the Trojans and the Greeks) where they can.</summary>
     public bool AvoidFields = true;
+    /// <summary>Routes go round Nexus sectors they neither start nor end in.</summary>
+    public bool AvoidSectors = true;
     /// <summary>How far short of the destination a route stops, km (0.5 at the least; a base on a world's ground: 3 km over it at the least).</summary>
     public double OffsetKm = 3;
     /// <summary>The route panel's last limits.</summary>
@@ -130,6 +138,9 @@ public sealed class MapSettings
                     case "KeyPin": s.KeyPin = KeyCombo.Parse(v).ToString(); keys = true; break;
                     case "KeyCopy": s.KeyCopy = KeyCombo.Parse(v).ToString(); keys = true; break;
                     case "KeySettings": s.KeySettings = KeyCombo.Parse(v).ToString(); keys = true; break;
+                    case "PadPlan": s.PadPlan = PadCombo.Parse(v).ToString(); break;
+                    case "PadCopy": s.PadCopy = PadCombo.Parse(v).ToString(); break;
+                    case "PadSettings": s.PadSettings = PadCombo.Parse(v).ToString(); break;
                     case "KeyPanel": s.KeyPanel = KeyCombo.Parse(v).ToString(); break;
                     case "PanelRight": s.PanelRight = B(v, false); break;
                     case "ShowMapWithNav": s.ShowMapWithNav = B(v, true); break;
@@ -140,6 +151,11 @@ public sealed class MapSettings
                     case "PerShip": s.PerShip = B(v, true); break;
                     case "FlightCues": s.FlightCues = B(v, true); break;
                     case "TopPanel": s.TopPanel = B(v, true); break;
+                    case "FlightInfoHud": s.FlightInfoHud = B(v, false); break;
+                    case "FlightInfoMap": s.FlightInfoMap = B(v, true); break;
+                    case "InfoX": s.InfoX = Math.Max(0f, Math.Min(0.95f, (float)D(v, 0.015))); break;
+                    case "InfoY": s.InfoY = Math.Max(0f, Math.Min(0.95f, (float)D(v, 0.28))); break;
+                    case "InfoSize": s.InfoSize = Math.Max(0.6f, Math.Min(1.8f, (float)D(v, 1))); break;
                     case "CuesActive": if (B(v, false)) s.CueStyle = "Active"; break;
                     case "CueStyle": s.CueStyle = v; break;
                     case "CopyAs": s.CopyAs = v; break;
@@ -168,6 +184,7 @@ public sealed class MapSettings
                     case "Theme": names.Add((k, v)); break;
                     case "AvoidBodies": s.AvoidBodies = B(v, true); break;
                     case "AvoidFields": s.AvoidFields = B(v, true); break;
+                    case "AvoidSectors": s.AvoidSectors = B(v, true); break;
                     case "OffsetKm": s.OffsetKm = D(v, 3); break;
                     case "Yaw": s.Yaw = D(v, s.Yaw); break;
                     case "Pitch": s.Pitch = D(v, s.Pitch); break;
@@ -226,10 +243,10 @@ public sealed class MapSettings
         var sb = new StringBuilder();
         sb.AppendLine("# Protogen Systems Map Companion Route Planner settings. Keys are Ctrl/Shift/Alt plus a game key name (M, F8, OemQuestion...), or None.");
         void L(string k, object v) => sb.Append(k).Append('=').AppendLine(Convert.ToString(v, CultureInfo.InvariantCulture));
-        L("KeyMap", KeyMap); L("KeyPlan", KeyPlan); L("KeyPin", KeyPin); L("KeyCopy", KeyCopy); L("KeySettings", KeySettings); L("KeyPanel", KeyPanel); L("PanelRight", PanelRight);
-        L("OnlyInCockpit", OnlyInCockpit); L("FollowHeading", FollowHeading); L("ShipIconFromShip", ShipIconFromShip); L("ShipIconSide", ShipIconSide); L("PerShip", PerShip); L("FlightCues", FlightCues); L("TopPanel", TopPanel); L("CueStyle", Cues.ToString()); L("CopyAs", CopyFormat.ToString()); L("HideCrosshair", HideCrosshair); L("HudX", HudX); L("HudY", HudY); L("HudSize", HudSize); L("Ultra", Ultra); L("DefaultGridKm", DefaultGridKm); L("ShowMapWithNav", ShowMapWithNav); L("KeepNavOpen", KeepNavOpen); L("PlanSide", PlanSide); L("PreviewSize", PreviewSize); L("PlanX", PlanX); L("PlanY", PlanY); L("PlanScale", PlanScale); L("Theme", Theme);
+        L("KeyMap", KeyMap); L("KeyPlan", KeyPlan); L("KeyPin", KeyPin); L("KeyCopy", KeyCopy); L("KeySettings", KeySettings); L("PadPlan", PadPlan); L("PadCopy", PadCopy); L("PadSettings", PadSettings); L("KeyPanel", KeyPanel); L("PanelRight", PanelRight);
+        L("OnlyInCockpit", OnlyInCockpit); L("FollowHeading", FollowHeading); L("ShipIconFromShip", ShipIconFromShip); L("ShipIconSide", ShipIconSide); L("PerShip", PerShip); L("FlightCues", FlightCues); L("TopPanel", TopPanel); L("FlightInfoHud", FlightInfoHud); L("FlightInfoMap", FlightInfoMap); L("InfoX", InfoX); L("InfoY", InfoY); L("InfoSize", InfoSize); L("CueStyle", Cues.ToString()); L("CopyAs", CopyFormat.ToString()); L("HideCrosshair", HideCrosshair); L("HudX", HudX); L("HudY", HudY); L("HudSize", HudSize); L("Ultra", Ultra); L("DefaultGridKm", DefaultGridKm); L("ShowMapWithNav", ShowMapWithNav); L("KeepNavOpen", KeepNavOpen); L("PlanSide", PlanSide); L("PreviewSize", PreviewSize); L("PlanX", PlanX); L("PlanY", PlanY); L("PlanScale", PlanScale); L("Theme", Theme);
         L("Pip", Pip); L("PipCorner", PipCorner); L("PipSize", PipSize); L("PipThirdPerson", PipThirdPerson); L("PipSpeedZoom", PipSpeedZoom);
-        L("AvoidBodies", AvoidBodies); L("AvoidFields", AvoidFields); L("OffsetKm", OffsetKm);
+        L("AvoidBodies", AvoidBodies); L("AvoidFields", AvoidFields); L("AvoidSectors", AvoidSectors); L("OffsetKm", OffsetKm);
         L("ApMaxSpeed", Limits.MaxSpeed); L("ApParabolic", Limits.Parabolic); L("ApThrustPct", Limits.ThrustPct);
         L("ApBrakePct", Limits.BrakePct);
         L("Yaw", Yaw); L("Pitch", Pitch);

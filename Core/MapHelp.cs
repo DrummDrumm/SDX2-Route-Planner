@@ -29,8 +29,9 @@ public static class MapHelp
             "- Top speed, and thrust caps for the burn and for the brake. A lower brake cap starts the flip earlier.\n" +
             "- Set for: < > picks what those three set, the whole route or one leg (the stretch ending at a point), e.g. a lower thrust on the last leg. A leg with its own settings shows (own); ROUTE'S puts it back on the route's. They go in the GPS list as cap, burn and brake on that point's line.\n" +
             "- Cues: MANUAL shows the flight cues while you fly the route yourself (the line naming the next point, and the nose and burn markers); OFF hides them. While the Route Autopilot flies the ship they show what it is doing, for the list in its block, and the button says AUTOPILOT. Run go after flying by hand and the script flies on from where the ship is on its list; the plan here moves to the same point. The panel at the top adds BRAKE while it is time to brake, and during the script's own brake command; Top panel in the settings (Route tab) turns that panel off and leaves the markers.\n" +
+            "- Flight info: the route being flown in figures (destination and ETA, next point, flip, sector border, speed, water). On the System Map's full map, FLIGHT INFO shows it there and SHOW ON HUD puts it on your screen; the HUD one is also in the settings, and is dragged into place in the screen layout.\n" +
             "- On a parabolic route the cues say TURN at each point: hold the nose on the turn's mark (it doesn't move) at the thrust shown until the countdown ends, then fly on straight.\n" +
-            "- Detours round worlds, and Keep out of asteroid fields (Route tab), bend the route round what's in the way.\n" +
+            "- Detours round worlds, Keep out of asteroid fields and Avoid extra sector changes (Route tab) bend the route round what's in the way: worlds, the Belt, the Trojans and Greeks, and sectors (each another server) you neither start nor end in.\n" +
             "- Route info: the big figures (distance, ETA, top speed, water left on arrival), the burn / coast / brake timeline, then where it goes and stops, how it flies, the burn, flip, water, closing speed and the sector borders it crosses.\n" +
             "- Offset: how far short of the destination the route stops.\n" +
             "- COPY GPS LIST and EDIT TEXT: see Copying the plan. " +
@@ -52,7 +53,7 @@ public static class MapHelp
             "- The GPS list text carries the route's water figure on its second line."),
 
         ("CONTROLLER",
-            "- LB + Select opens the list and the Route Plan (again closes them).\n" +
+            "- LB + View opens the list and the Route Plan (again closes them). The controller buttons for it, Copy route plan and the settings list are set on the Keys tab (Copy and settings unbound at first).\n" +
             "- D-pad and A work the Route Plan's buttons. B is back, and closes what is up."),
 
         ("THE LOOK",

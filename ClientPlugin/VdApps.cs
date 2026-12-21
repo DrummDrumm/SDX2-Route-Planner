@@ -81,13 +81,19 @@ internal static class VdApps
     {
         var th = MapTheme.Current;
         var snap = SidePreview.Snap;
-        var path = SidePreview.Path;
+        // what the autopilot block flies comes first, as on the flight cues and the map: the ship is going there, and
+        // with a list pasted or left in the block there may be no plan here at all
+        var flown = PbRoute.CuePath(snap.ShipPos, snap.ShipVel, snap.MaxAccel, snap.MaxSpeed);
+        bool autopilot = flown != null;
+        var path = flown ?? SidePreview.Path;
         float pad = Math.Max(3, b.W / 40), titleH = Math.Max(12, b.H / 9), tpx = titleH * 0.6f;
         if (float.IsNaN(opacity)) opacity = 1;
         float fill = opacity <= 0 ? 0 : 0.25f + 0.75f * Math.Min(1, opacity);
         if (fill > 0) canvas.Rect(b.X, b.Y, b.W, titleH, th.PanelBg.WithAlpha(0.8f * fill));
         canvas.Rect(b.X, b.Y + titleH - Math.Max(1, b.H / 200), b.W, Math.Max(1, b.H / 200), th.Accent.WithAlpha(0.7f));
         canvas.Text("ROUTE", b.X + pad, b.Y + (titleH - tpx) / 2, tpx, th.Accent);
+        if (autopilot || PbRoute.Braking)
+            canvas.Text(PbRoute.Braking ? "AUTOPILOT BRAKE" : "AUTOPILOT", b.Right - pad, b.Y + (titleH - tpx * 0.8f) / 2, tpx * 0.8f, th.Dim, TextAnchor.Right);
 
         var rows = new List<(string Label, string Value, bool Warn)>();
         string speedNow = snap.HasShip ? Fmt.Speed(snap.ShipVel.Length) : "--";
@@ -103,11 +109,17 @@ internal static class VdApps
             rows.Add(("Distance", Fmt.Dist(path.Distance), false));
             rows.Add(("Time", Fmt.Time(path.Eta), false));
             if (path.Waypoints.Count > 0) rows.Add(("Waypoints", Math.Min(path.Next, path.Waypoints.Count) + " / " + path.Waypoints.Count + " passed", false));
+            if (path.Next < path.Waypoints.Count)
+            {
+                var w = path.Waypoints[path.Next];
+                rows.Add(("Next", Names.Short(w.Name) + ", " + Fmt.Dist(V3.Distance(snap.ShipPos, w.User ? w.Pick : w.Pos)), false));
+            }
             double peak = 0, burn = 0;
             foreach (var leg in path.Legs) { peak = Math.Max(peak, leg.PeakSpeed); burn += leg.FuelBurn + leg.FuelBrake; }
             rows.Add(("Speed now / top", speedNow + " / " + Fmt.Speed(peak), false));
-            if (path.Legs.Count > 0 && path.First.HasBurnPlan) rows.Add(("Flip at", Fmt.Dist(Math.Max(0, path.First.FlipAt)) + " along", false));
-            double water = !double.IsNaN(snap.WaterUse) ? snap.WaterUse : snap.WaterRate > 0 ? burn * snap.WaterRate : double.NaN;
+            if (path.Legs.Count > 0 && path.First.HasBurnPlan && (!autopilot || path.First.FlipAt > 0)) rows.Add((autopilot ? "Flip in" : "Flip at", Fmt.Dist(Math.Max(0, path.First.FlipAt)) + (autopilot ? "" : " along"), false));
+            double water = autopilot ? (snap.WaterRate > 0 && snap.MaxAccel > 0.01 ? RouteFuel.Litres(path, snap.MaxAccel, snap.WaterRate) : double.NaN)
+                : !double.IsNaN(snap.WaterUse) ? snap.WaterUse : snap.WaterRate > 0 ? burn * snap.WaterRate : double.NaN;
             if (!double.IsNaN(water))
                 rows.Add(("Water needed / aboard", Litres(water) + " / " + Litres(snap.Water), snap.Water < water));
             if (path.Legs.Count > 0 && path.Final.TooFastToStop) rows.Add(("Warning", "Too fast to stop there", true));
@@ -119,8 +131,11 @@ internal static class VdApps
         foreach (var r in rows)
         {
             float ty = y + (rowH - px) / 2;
+            // a long name or hint is drawn smaller, so it stays on the card
+            float room = b.W - 2 * pad - (r.Label.Length > 0 ? canvas.TextWidth(r.Label, px) + pad : 0);
+            float vpx = Math.Min(px, room / Math.Max(1f, canvas.TextWidth(r.Value, 1)));
             if (r.Label.Length > 0) canvas.Text(r.Label, b.X + pad, ty, px, th.Dim);
-            canvas.Text(r.Value, b.Right - pad, ty, px, r.Warn ? th.Warn : th.Text, TextAnchor.Right);
+            canvas.Text(r.Value, b.Right - pad, ty + (px - vpx) / 2, vpx, r.Warn ? th.Warn : th.Text, TextAnchor.Right);
             y += rowH;
         }
     }

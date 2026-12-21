@@ -16,8 +16,8 @@ internal static class GamePlayInputPatch
         try
         {
             if (!WorldGate.Active) return true;
-            // LB / RB + Select is ours: the game's Select (the control panel) stays shut
-            bool chord = GamePad.SelectShortcutHeld();
+            // the controller bindings are ours: the game's own action on those buttons (View: the control panel) stays shut
+            bool chord = GamePad.ChordHeld(Binds.AllPads);
             if (!SidePreview.PadInput() && !chord) return true;
             Sandbox.Game.World.MySession.Static?.ControlledEntity?.MoveAndRotate(VRageMath.Vector3.Zero, VRageMath.Vector2.Zero, 0f);
             return false;

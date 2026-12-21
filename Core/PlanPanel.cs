@@ -269,6 +269,36 @@ public static class PlanPanel
         return panel;
     }
 
+    /// <summary>
+    /// What a button of the panel said: beside the panel, level with its buttons (the panel can reach down to the
+    /// screen's edge, so there is no room under it), on the side with more room, in as many lines as it takes.
+    /// </summary>
+    public static Box Note(IMapCanvas c, Box panel, float screenW, float screenH, float px, string text)
+    {
+        float size = px * 0.95f, pad = px * 0.9f, lh = px * 1.35f, gap = px * 0.6f;
+        bool right = screenW - panel.Right >= panel.X;
+        float most = Math.Min(px * 30, (right ? screenW - panel.Right : panel.X) - gap - px);
+        var lines = new List<string>(); string line = "";
+        foreach (string word in text.Split(new[] { ' ', '\n' }, StringSplitOptions.RemoveEmptyEntries))
+        {
+            string longer = line.Length > 0 ? line + " " + word : word;
+            if (line.Length > 0 && c.TextWidth(longer, size) > most - pad * 2) { lines.Add(line); line = word; }
+            else line = longer;
+        }
+        if (line.Length > 0) lines.Add(line);
+        float w = 0;
+        foreach (string l in lines) w = Math.Max(w, c.TextWidth(l, size));
+        w = Math.Min(most, w + pad * 2);
+        float h = lines.Count * lh + pad * 1.2f, y = Math.Max(px, Math.Min(panel.Bottom, screenH - px) - h);
+        var box = new Box(right ? panel.Right + gap : panel.X - gap - w, y, w, h);
+        var th = MapTheme.Current;
+        c.Rect(box.X, box.Y, box.W, box.H, th.ApPanel);
+        c.Rect(box.X, box.Y, Math.Max(2f, px / 8f), box.H, Go);
+        float ty = y + pad * 0.6f;
+        foreach (string l in lines) { c.Text(l, box.X + pad, ty, size, th.ApText); ty += lh; }
+        return box;
+    }
+
     /// <summary>The leg the speed, burn and brake rows set (-1: the whole route), by its place among the legs ahead.</summary>
     public static int LegSel = -1;
 

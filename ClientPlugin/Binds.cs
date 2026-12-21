@@ -14,6 +14,18 @@ internal static class Binds
     /// <summary>The route plan to the clipboard, as a GPS list.</summary>
     public static KeyCombo Copy => Get(Plugin.Settings.KeyCopy);
     public static KeyCombo Settings => Get(Plugin.Settings.KeySettings);
+    /// <summary>The controller's buttons for the same three.</summary>
+    public static PadCombo PadPlan => Pad(Plugin.Settings.PadPlan);
+    public static PadCombo PadCopy => Pad(Plugin.Settings.PadCopy);
+    public static PadCombo PadSettings => Pad(Plugin.Settings.PadSettings);
+    public static IEnumerable<PadCombo> AllPads { get { yield return PadPlan; yield return PadCopy; yield return PadSettings; } }
+    private static readonly Dictionary<string, PadCombo> padCache = new Dictionary<string, PadCombo>();
+    private static PadCombo Pad(string text)
+    {
+        text ??= "";
+        if (!padCache.TryGetValue(text, out var p)) padCache[text] = p = PadCombo.Parse(text);
+        return p;
+    }
     private static readonly Dictionary<string, KeyCombo> cache = new Dictionary<string, KeyCombo>();
     private static KeyCombo Get(string text)
     {

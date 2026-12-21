@@ -13,7 +13,9 @@ is the planning. Each works without the other; with both loaded, the route plann
 
 - **What it is:** a client-side Pulsar plugin for SDX2. Beside Flip and Burn's N list it shows a Route Plan panel
   for the ship you fly: burn, coast and brake legs, the flip point, the ETA from Flip and Burn's own acceleration,
-  water use, Nexus sector borders crossed, and detours round planets, moons and (optionally) the asteroid fields.
+  water use, Nexus sector borders crossed, and detours round planets, moons and (optionally) the asteroid fields and sectors you neither start nor end in.
+- **Flight info:** the route being flown in figures (destination and ETA, next point, flip, sector border, speed,
+  water), on the HUD and on the System Map's full map. The map's **FLIGHT INFO** and **SHOW ON HUD** buttons switch it.
 - **No map of its own:** the panel and the GPS list are the whole plugin. SDX2 System Map, when loaded, draws the
   planned route (see "With SDX2 System Map" below).
 - **Read-only:** it reads your own ship, your GPS list, Flip and Burn's list and the points of interest you have

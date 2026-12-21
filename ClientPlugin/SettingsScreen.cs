@@ -32,7 +32,7 @@ internal sealed class SettingsScreen : MyGuiScreenBase
     private float y, labelX, controlX;
 
     // key capture
-    private sealed class Bind { public string Name, Tip; public Func<string> Get; public Action<string> Set; }
+    private sealed class Bind { public string Name, Tip; public Func<string> Get; public Action<string> Set; public bool Pad; }
     private List<Bind> bindList;
     private Bind capturing;
     private MyGuiControlButton captureButton;
@@ -105,7 +105,7 @@ internal sealed class SettingsScreen : MyGuiScreenBase
     public static void CheckHotkey()
     {
         if (listWanted > 0 && --listWanted == 0 && open == null && PluginList() == null && !OpenPluginList()) Open();
-        if (open != null || MyInput.Static == null || !Binds.Settings.Pressed()) return;
+        if (open != null || MyInput.Static == null || !Binds.Settings.Pressed() && !GamePad.Pressed(Binds.PadSettings)) return;
         if (MyAPIGateway.Gui?.ChatEntryVisible ?? false) return;
         listWanted = 2;
     }
@@ -154,6 +154,9 @@ internal sealed class SettingsScreen : MyGuiScreenBase
 
         bindList = new List<Bind>
         {
+            new Bind { Name = "Route plan (controller)", Pad = true, Tip = "Open the N list with the Route Plan; again closes it.", Get = () => s.PadPlan, Set = v => s.PadPlan = v },
+            new Bind { Name = "Copy route plan (controller)", Pad = true, Tip = "Put the route plan on the clipboard as a GPS list.", Get = () => s.PadCopy, Set = v => s.PadCopy = v },
+            new Bind { Name = "Plugin settings list (controller)", Pad = true, Tip = "Open Pulsar's list of plugin settings in game.", Get = () => s.PadSettings, Set = v => s.PadSettings = v },
             new Bind { Name = "Route plan", Tip = "Open the N list with the Route Plan beside it.", Get = () => s.KeyPlan, Set = v => s.KeyPlan = v },
             new Bind { Name = "Copy route plan", Tip = "Put the route plan on the clipboard as a GPS list: one GPS line per point, in flight order.", Get = () => s.KeyCopy, Set = v => s.KeyCopy = v },
             new Bind { Name = "Plugin settings list", Tip = "Open Pulsar's list of plugin settings in game; pick the planner there. Closing its settings goes back to the list.", Get = () => s.KeySettings, Set = v => s.KeySettings = v },
@@ -166,8 +169,10 @@ internal sealed class SettingsScreen : MyGuiScreenBase
             case 1:
                 Column(leftL, leftC, top);
                 Section("KEYS");
-                foreach (var b in bindList) KeyRow(b);
+                foreach (var b in bindList) if (!b.Pad) KeyRow(b);
                 CursorKeyRow();
+                Section("CONTROLLER");
+                foreach (var b in bindList) if (b.Pad) PadRow(b);
                 EndColumn();
                 break;
             case 2: RoutePage(s, top, leftL, leftC, rightL, rightC); break;
@@ -273,6 +278,7 @@ internal sealed class SettingsScreen : MyGuiScreenBase
         Section("ROUTE");
         Check("Flight cues", "With a route planned and Flip and Burn's list closed: a line saying which point you are flying to, and markers for your nose and where to point it to burn, coast or brake along the route. While the Route Autopilot flies, the same for the list in its block.", s.FlightCues, v => s.FlightCues = v);
         Check("Top panel", "The flight cues' panel at the top of the screen: MANUAL or AUTOPILOT, BRAKE while braking, the point you are flying to, distance, speed and ETA. Off: only the nose and aim markers show.", s.TopPanel, v => s.TopPanel = v);
+        Check("Flight info on the HUD", "The route being flown in figures: destination and ETA, the next point, flip, sector border, speed and water. Also switched by SHOW ON HUD on the System Map's full map. Drag it into place in the screen layout on the Map page.", s.FlightInfoHud, v => s.FlightInfoHud = v);
         Combo("Cue style", "Minimal: the nose marker, the aim mark and its label. Active: adds brackets that close in as you line up, an angle ring, moving chevrons, a thrust gauge, a velocity box and the route's points under the MANUAL line. Docking: the same drawn like Docking Solutions' cues, with a dotted line through nested boxes, the turn in words and a segmented thrust bar.",
             new List<string> { "Minimal", "Active", "Docking" }, (int)s.Cues, i => s.CueStyle = ((BurnGuide.CueStyle)i).ToString());
         Combo("Copy route as", "What the copy key and the COPY buttons put on your clipboard. Flight list: the planner's own list, with stop and through and the speeds, for the Route Autopilot script or to read. NAVOS Journey: one line per point (speed, stop, GPS, thrust) to paste between a Journey's Start and End lines in a NAVOS block's Custom Data; every point is a stop. GPS lines: the points alone, for the GPS tab or any other script.",
@@ -282,7 +288,8 @@ internal sealed class SettingsScreen : MyGuiScreenBase
         Slider("Top panel down", s.HudY, 0f, 0.95f, v => s.HudY = v, v => (v * 100).ToString("0", CultureInfo.InvariantCulture) + "%");
         Slider("Top panel size", s.HudSize, 0.6f, 1.8f, v => s.HudSize = v, v => v.ToString("0.00", CultureInfo.InvariantCulture) + "x", "The panel's size, and the nose and aim markers'.");
         Check("Detours round worlds", "Bend the route round planets and moons in the way .", s.AvoidBodies, v => { s.AvoidBodies = v; Replan(); });
-        Check("Keep out of asteroid fields", "Also go over or under the Belt and round the Trojans and Greeks, unless the route starts or ends in them.", s.AvoidFields, v => { s.AvoidFields = v; Replan(); });
+        Check("Keep out of asteroid fields", "Also go over or under the Belt and round the Trojans and Greeks, unless the route starts or ends in them. From or to a point in the Belt, it leaves the Belt and goes round the rest of it.", s.AvoidFields, v => { s.AvoidFields = v; Replan(); });
+        Check("Avoid extra sector changes", "Go round Nexus sectors the route neither starts nor ends in, so you don't change server on the way.", s.AvoidSectors, v => { s.AvoidSectors = v; Replan(); });
         Slider("Offset", (float)s.OffsetKm, 0.5f, 20, v => { s.OffsetKm = Math.Round(v * 2) / 2; RouteExport.Offset = s.OffsetKm * 1000; Replan(); },
             v => (Math.Round(v * 2) / 2).ToString("0.0", CultureInfo.InvariantCulture) + " km",
             "How far short of the destination the route stops. Over a base on a planet or moon: at least 3 km up, higher if your thrust can't hold lower.");
@@ -433,7 +440,11 @@ internal sealed class SettingsScreen : MyGuiScreenBase
             var b = LayoutArea(screen, r, a.Item1, th.Accent, true, true, false, px);
             if (a.Item1 == "Route panel") layoutHits.Add(new LayoutHit { Owner = null, Name = a.Item1, Rect = r, Box = b });
         }
-        foreach (var a in HudAreas.Mine()) LayoutArea(screen, a.Item2, a.Item1, th.Accent, true, true, false, px);
+        foreach (var a in HudAreas.Mine())
+        {
+            var r = Placed(null, a.Item1, a.Item2);
+            layoutHits.Add(new LayoutHit { Owner = null, Name = a.Item1, Rect = r, Box = LayoutArea(screen, r, a.Item1, th.Accent, true, true, false, px) });
+        }
     }
 
     /// <summary>An area that can be dragged in the picture: whose (null: ours), its name, where it is, its box on screen.</summary>
@@ -482,7 +493,7 @@ internal sealed class SettingsScreen : MyGuiScreenBase
             if (layoutHits[i].Box.Contains(m.X, m.Y)) { over = layoutHits[i]; break; }
         if (!(over is LayoutHit h)) return;
         if (input.IsNewLeftMousePressed()) { dragging = true; dragHit = h; dragFrom = new Vector2(m.X, m.Y); dragRect = h.Rect; return; }
-        if (input.IsNewRightMousePressed() && h.Owner == null) { SidePreview.PlanBesideList(); heldName = null; return; }
+        if (input.IsNewRightMousePressed() && h.Owner == null) { SidePreview.AreaHome(h.Name); heldName = null; return; }
         int wheel = input.DeltaMouseScrollWheelValue();
         if (wheel != 0)
         {
@@ -497,7 +508,7 @@ internal sealed class SettingsScreen : MyGuiScreenBase
     private void Drop(LayoutHit h, Vector4 rect)
     {
         heldOwner = h.Owner; heldName = h.Name; heldRect = rect; heldUntil = DateTime.UtcNow.AddSeconds(0.6);
-        if (h.Owner == null) SidePreview.MovePlan(rect);
+        if (h.Owner == null) SidePreview.MoveArea(h.Name, rect);
         else if (!HudAreas.Move(h.Owner, h.Name, rect)) heldName = null;
     }
 
@@ -582,11 +593,11 @@ internal sealed class SettingsScreen : MyGuiScreenBase
         var s = Plugin.Settings; var d = new MapSettings();
         s.OnlyInCockpit = d.OnlyInCockpit; s.KeepNavOpen = d.KeepNavOpen; s.PlanSide = d.PlanSide;
         s.PlanX = d.PlanX; s.PlanY = d.PlanY; s.PlanScale = d.PlanScale;
-        s.TopPanel = d.TopPanel; s.HudX = d.HudX; s.HudY = d.HudY; s.HudSize = d.HudSize;
+        s.TopPanel = d.TopPanel; s.FlightInfoHud = d.FlightInfoHud; s.FlightInfoMap = d.FlightInfoMap; s.InfoX = d.InfoX; s.InfoY = d.InfoY; s.InfoSize = d.InfoSize; s.HudX = d.HudX; s.HudY = d.HudY; s.HudSize = d.HudSize;
         s.Theme = d.Theme; s.Palettes.Clear(); s.Colors.Clear(); s.ApplyLook();
         s.Ultra = d.Ultra; SidePreview.ApplyQuality(d.Ultra);
-        s.AvoidBodies = d.AvoidBodies; s.AvoidFields = d.AvoidFields; s.OffsetKm = d.OffsetKm; RouteExport.Offset = d.OffsetKm * 1000;
-        s.KeyPlan = d.KeyPlan; s.KeyCopy = d.KeyCopy; s.KeySettings = d.KeySettings;
+        s.AvoidBodies = d.AvoidBodies; s.AvoidFields = d.AvoidFields; s.AvoidSectors = d.AvoidSectors; s.OffsetKm = d.OffsetKm; RouteExport.Offset = d.OffsetKm * 1000;
+        s.KeyPlan = d.KeyPlan; s.KeyCopy = d.KeyCopy; s.KeySettings = d.KeySettings; s.PadPlan = d.PadPlan; s.PadCopy = d.PadCopy; s.PadSettings = d.PadSettings;
         Replan();
         RecreateControls(false);
     }
@@ -635,6 +646,7 @@ internal sealed class SettingsScreen : MyGuiScreenBase
         }
         var input = MyInput.Static;
         if (input == null || receivedFocusInThisUpdate) return;
+        if (capturing.Pad) { PadCapture(input); return; }
         try
         {
             if (input.IsNewKeyPressed(MyKeys.Escape) || GamePad.BackPressed) { RecreateControls(false); return; } // cancel, and the window stays open
@@ -685,6 +697,66 @@ internal sealed class SettingsScreen : MyGuiScreenBase
                 }
         b.Set(combo.ToString());
         RecreateControls(false);
+    }
+
+    // ---- controller capture
+
+    /// <summary>The buttons held when the capture started: they must come up before a press counts (A clicked the row).</summary>
+    private bool padWaitRelease;
+
+    /// <summary>
+    /// Waiting for a controller binding: the buttons held when one more goes down are the modifiers, that one the
+    /// button. B alone or Esc cancels; Backspace or Delete unbinds.
+    /// </summary>
+    private void PadCapture(VRage.Input.IMyInput input)
+    {
+        try
+        {
+            if (input.IsNewKeyPressed(MyKeys.Escape)) { RecreateControls(false); return; }
+            if (input.IsNewKeyPressed(MyKeys.Back) || input.IsNewKeyPressed(MyKeys.Delete)) { ApplyPad(capturing, PadCombo.None); return; }
+            var held = GamePad.Held();
+            if (padWaitRelease) { if (held.Count == 0) padWaitRelease = false; return; }
+            var news = GamePad.NewPressed();
+            if (news.Count == 0) return;
+            string last = news[news.Count - 1];
+            var mods = held.FindAll(b => b != last && !news.Contains(b));
+            if (mods.Count == 0 && last == "J02") { RecreateControls(false); return; } // B alone: cancel
+            mods.Add(last);
+            ApplyPad(capturing, new PadCombo(mods));
+        }
+        catch (Exception e) { Plugin.LogThrottled("controller binding failed: " + e.Message); RecreateControls(false); }
+    }
+
+    /// <summary>Sets a controller binding; another action on the same buttons is unbound, and the footer says so.</summary>
+    private void ApplyPad(Bind b, PadCombo combo)
+    {
+        if (!combo.IsNone)
+            foreach (var other in bindList)
+                if (other != b && other.Pad && PadCombo.Parse(other.Get()).Equals(combo))
+                {
+                    other.Set(PadCombo.None.ToString());
+                    note = combo.Display + " was on \"" + other.Name + "\": that one is unbound now.";
+                }
+        b.Set(combo.ToString());
+        Plugin.SaveSettings();
+        RecreateControls(false);
+    }
+
+    private void PadRow(Bind b)
+    {
+        Label(b.Name, b.Tip);
+        MyGuiControlButton btn = null;
+        string tip = b.Tip + " Click, then hold any buttons and press the last one (LB, then View: LB+View). B alone or Esc cancels; Backspace unbinds.";
+        btn = new MyGuiControlButton(new Vector2(controlX, y), text: new StringBuilder(PadCombo.Parse(b.Get()).Display), toolTip: tip,
+            originAlign: MyGuiDrawAlignEnum.HORISONTAL_LEFT_AND_VERTICAL_CENTER, onButtonClick: x =>
+            {
+                if (capturing != null || cursorCapture) return;
+                capturing = b; captureButton = btn; padWaitRelease = true;
+                btn.Text = "Hold buttons, press the last... (B or Esc cancels)";
+            })
+            { VisualStyle = MyGuiControlButtonStyleEnum.Rectangular, Size = new Vector2(SliderW + 0.06f, 0.038f) };
+        Controls.Add(btn);
+        y += RowH;
     }
 
     private void KeyRow(Bind b)

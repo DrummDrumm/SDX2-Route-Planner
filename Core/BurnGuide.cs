@@ -83,7 +83,9 @@ public static class BurnGuide
         if (path == null || path.Legs.Count == 0) return null;
         var leg = path.First;
         if (!leg.Curved || leg.Turns.Count == 0) return null;
-        var from = leg.Start;
+        // up to the first turn: from where the ship is now. The leg starts where the ship was when the path was last made
+        // (ten times a second), so a line held from there was left and met again each time, and the aim mark shook
+        var from = ship;
         for (int k = 0; k < leg.Turns.Count; k++)
         {
             var t = leg.Turns[k];
@@ -157,7 +159,8 @@ public static class BurnGuide
         var vl = vel - u * vel.Dot(u);
         // back toward the line no faster than a share of thrust can stop again, and the drift taken out over FixTime
         double el = e.Length;
-        var back = el > 1 ? e * (-Math.Sqrt(2 * ReturnShare * accel * el) / el) : V3.Zero;
+        // (near the line in proportion to how far off it is: by the square root alone a few metres swung the mark by degrees)
+        var back = el > 1 ? e * (-Math.Min(el / FixTime, Math.Sqrt(2 * ReturnShare * accel * el)) / el) : V3.Zero;
         var fix = (back - vl) * (1 / FixTime);
         double fl = fix.Length;
         if (fl > accel) { fix = fix * (accel / fl); fl = accel; } // at most 45° off the line

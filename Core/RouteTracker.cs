@@ -28,6 +28,8 @@ public sealed class RouteTracker
     public bool Avoid = true;
     /// <summary>Keep out of the asteroid fields (the Belt, the Trojans, the Greeks) when the way can go round them.</summary>
     public bool AvoidFields;
+    /// <summary>Go round Nexus sectors the route neither starts nor ends in (each is another server).</summary>
+    public bool AvoidSectors;
     public double Clearance = RoutePlan.DefaultClearance;
     /// <summary>A detour counts as reached within this distance (less for short legs: <see cref="ReachOf"/>).</summary>
     public double ArriveRadius = 25e3;
@@ -241,14 +243,14 @@ public sealed class RouteTracker
         var from = ship;
         foreach (var u in UserPoints)
         {
-            var det = Avoid ? DetourPlanner.Plan(from, u.Pos, u.Name, Clearance, Obstacles, Skipped, AvoidFields) : new List<Waypoint>();
+            var det = Avoid ? DetourPlanner.Plan(from, u.Pos, u.Name, Clearance, Obstacles, Skipped, AvoidFields, AvoidSectors) : new List<Waypoint>();
             Waypoints.AddRange(det);
             var last = det.Count > 0 ? det[det.Count - 1].Pos : from;
             var stop = RouteExport.StopNear(last, u.Pos, Clearance, out _);
             Waypoints.Add(new Waypoint { Name = u.Name, Pos = stop, Pick = u.Pos, User = true });
             from = stop;
         }
-        if (Avoid) Waypoints.AddRange(DetourPlanner.Plan(from, Target, TargetName, Clearance, Obstacles, Skipped, AvoidFields));
+        if (Avoid) Waypoints.AddRange(DetourPlanner.Plan(from, Target, TargetName, Clearance, Obstacles, Skipped, AvoidFields, AvoidSectors));
         // number the detours across the whole route
         int total = 0, k = 0;
         foreach (var w in Waypoints) if (!w.User) total++;

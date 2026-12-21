@@ -172,6 +172,13 @@ public sealed class RoutePlan
         TooFastToStop = false;
         StopDistance = b > 0.01 && u > w ? (u * u - w * w) / (2 * b) : 0;
         ExitSpeed = w;
+        if (dist <= 1)
+        {
+            // already there (a list with two points at one place): no time, and no unknown time for the whole route
+            ExitSpeed = PeakSpeed = Math.Min(w, Velocity.Length);
+            Eta = 0; FlipAt = CoastAt = dist;
+            return;
+        }
         if (!HasBurnPlan)
         {
             ExitSpeed = Math.Max(0, u);
