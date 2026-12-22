@@ -95,6 +95,7 @@ public class Plugin : IPlugin
         Settings.ApplyLook();
         SidePreview.ApplySettings(Settings);
         HudAreas.Load();
+        SecondScreen.Load();
     }
 
     /// <summary>Patches on the first Update, not in Init. Patching the game screen's Draw or input method compiles it
@@ -124,6 +125,7 @@ public class Plugin : IPlugin
             if (!WorldGate.Update(Now)) return; // not an SDX2 world: stay off
             PlayGuard.Update(Now);
             GamePad.Poll(Now);
+            SecondScreen.Update(Now);
             if (PlayGuard.ViewOnly) { SidePreview.ViewUpdate(Now); return; } // AFK: everything stays on show and current, read-only
             if (PlayGuard.Blocked) { SidePreview.Pause(); return; }
             FlipAndBurnLink.Search(Now);
@@ -136,6 +138,7 @@ public class Plugin : IPlugin
     {
         SidePreview.ClearHandOff();
         HudAreas.Unload();
+        SecondScreen.Unload();
         try { harmony?.UnpatchAll(Id); } catch { }
     }
 
@@ -204,6 +207,7 @@ public class SystemMapSession : MySessionComponentBase
     {
         FlipAndBurnLink.Unload();
         VdApps.Unload();
+        SecondScreen.Reset();
         SystemData.SetKnownStations(null);
         WorldGate.Reset();
         PoiWatch.Reset();

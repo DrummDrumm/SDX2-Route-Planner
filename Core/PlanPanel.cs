@@ -302,6 +302,18 @@ public static class PlanPanel
     /// <summary>The leg the speed, burn and brake rows set (-1: the whole route), by its place among the legs ahead.</summary>
     public static int LegSel = -1;
 
+    /// <summary>The route panel's height without its label / value rows.</summary>
+    private static float Fixed(float px, bool legs, bool timeline) => px * 2.4f + px * 2.0f * (legs ? 6 : 5) + px * 1.3f * 2.2f + px * 0.8f
+        + px * 0.6f + px * 2.9f + (timeline ? PanelStyle.TimeBarH(px * 0.9f * 0.95f) : 0) + px * 0.3f + px * 5.8f;
+
+    /// <summary>The text size at which the whole route panel, every row, fits a window of its own (w x h px).</summary>
+    public static float FitPx(float w, float h, RoutePath p, MapSnapshot s, bool legs)
+    {
+        float units = Fixed(1, legs, p.First.HasBurnPlan) + InfoRows(p, s).Count * 1.3f * 1.02f;
+        // too low a window for them all: smaller to a point, then the last rows are left out
+        return Math.Max(Math.Min(9f, w / 30), Math.Min(w / 30, h / (units + 2.1f)));
+    }
+
     /// <summary>
     /// The route panel: top speed, thrust caps for the burn and the brake (for the whole route or one leg), the route
     /// info (big figures, the timeline, then label / value rows), and COPY GPS LIST / EDIT TEXT / CANCEL ROUTE / CLOSE. Waypoints are
@@ -331,7 +343,6 @@ public static class PlanPanel
             c.Text(t, fx, fy, size, col);
         }
         if (fnbCap <= 0) fnbCap = RoutePlan.DefaultMaxSpeed;
-        const int infoN = 2;
         float sp = px * 0.9f, pad = px * 1.1f, row = px * 2.0f, lh = px * 1.3f;
         // the route info: the big figures, the burn / coast / brake timeline, then one row per subject (rows from the
         // end are left out when the screen is too short for them all)
@@ -339,8 +350,7 @@ public static class PlanPanel
         var rows = InfoRows(p, snap);
         bool timeline = p.First.HasBurnPlan;
         float tileH = px * 2.9f, rh = lh * 1.02f;
-        float h = px * 2.4f + row * (legLimits != null ? 6 : 5) + lh * (infoN + 0.2f) + px * 0.8f
-            + px * 0.6f + tileH + (timeline ? PanelStyle.TimeBarH(sp * 0.95f) : 0) + px * 0.3f + px * 5.8f;
+        float h = Fixed(px, legLimits != null, timeline);
         while (rows.Count > 3 && h + rows.Count * rh > screenH - px * 2) rows.RemoveAt(rows.Count - 1);
         h += rows.Count * rh;
         y = Math.Max(px, Math.Min(y, screenH - h - px));

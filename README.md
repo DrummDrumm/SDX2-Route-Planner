@@ -6,7 +6,7 @@ A standalone Pulsar client plugin: a **read-only** route planner for the Sigma D
 routes to the destinations in **Flip and Burn's N list** and to your **saved GPS points**, and can put the plan on
 the clipboard as a plain GPS list, each point marked stop or through. It flies nothing and writes to no block.
 
-It is the companion to [SDX2 System Map](https://github.com/DrummDrumm/SDX2_SystemMap): the map is the 3D view, this
+It is the companion to [3D Star Map](https://github.com/DrummDrumm/3d-Star-Map-SDX2): the map is the 3D view, this
 is the planning. Each works without the other; with both loaded, the route planned here is drawn on the map.
 
 ## Summary
@@ -15,9 +15,15 @@ is the planning. Each works without the other; with both loaded, the route plann
   for the ship you fly: burn, coast and brake legs, the flip point, the ETA from Flip and Burn's own acceleration,
   water use, Nexus sector borders crossed, and detours round planets, moons and (optionally) the asteroid fields and sectors you neither start nor end in.
 - **Flight info:** the route being flown in figures (destination and ETA, next point, flip, sector border, speed,
-  water), on the HUD and on the System Map's full map. The map's **FLIGHT INFO** and **SHOW ON HUD** buttons switch it.
-- **No map of its own:** the panel and the GPS list are the whole plugin. SDX2 System Map, when loaded, draws the
-  planned route (see "With SDX2 System Map" below).
+  water), on the HUD and on the 3D Star Map's full map. The map's **FLIGHT INFO** and **SHOW ON HUD** buttons switch it.
+- **Second screen (off by default):** the Route Plan and the flight info can each have a window on another monitor,
+  with mouse and touch, from the settings' **2nd Screen** tab. They need a second monitor: with only one, no window opens.
+  Each has its own **Monitor** setting, so they can stand on different monitors; the one the game is on is never used.
+  The windows never take focus from the game. A row of buttons across
+  the top shows or hides each window; other Protogen plugins' second screens share the same monitor and row, and
+  **Edit layout** moves and sizes them. The layout is kept in `Storage\Protogen\SecondScreenLayout.txt` in the game's AppData folder.
+- **No map of its own:** the panel and the GPS list are the whole plugin. 3D Star Map, when loaded, draws the
+  planned route (see "With 3D Star Map" below).
 - **Read-only:** it reads your own ship, your GPS list, Flip and Burn's list and the points of interest you have
   discovered (and, while the Route Autopilot script flies a list on your ship, that block's Custom Data, to show the
   list on the map). It never writes to a programmable block, to any Custom Data, or to Flip and Burn's list or selection. The only things it does outside its own

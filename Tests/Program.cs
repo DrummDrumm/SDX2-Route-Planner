@@ -100,6 +100,38 @@ internal static class Program
         Time(false); Time(true); Console.WriteLine("plan: " + Time(false).ToString("0.0000") + " ms, for a cue " + Time(true).ToString("0.0000") + " ms");
     }
 
+    /// <summary>The second screen's mouse and touch, a frame at a time, on a PanelUi button.</summary>
+    private static void SecondPointer()
+    {
+        var f = new PointerFeed(); var ui = new PanelUi(); var c = new MeasureCanvas();
+        var b = new Box(10, 10, 100, 30);
+        bool Frame() { f.Step(); ui.Input(c, f.X, f.Y, f.Down, f.Pressed, f.Released); return ui.Button(b, "GO", 14, MapColor.White); }
+        int Frames(int n) { int k = 0; for (int i = 0; i < n; i++) if (Frame()) k++; return k; }
+        f.Add(PointerFeed.Kind.Down, 7, 50, 20); f.Add(PointerFeed.Kind.Up, 7, 50, 20);
+        Check(Frames(5) == 1 && float.IsNaN(f.X) && !f.Busy, "second screen: a quick tap clicks once, then nothing stays lit");
+        f.Add(PointerFeed.Kind.Down, 7, 50, 20); f.Add(PointerFeed.Kind.Lost, 7, 0, 0);
+        Check(Frames(5) == 0, "second screen: a touch taken away clicks nothing");
+        f.Add(PointerFeed.Kind.Down, 7, 200, 200); f.Add(PointerFeed.Kind.Down, 8, 50, 20); f.Add(PointerFeed.Kind.Up, 8, 50, 20); f.Add(PointerFeed.Kind.Up, 7, 200, 200);
+        Check(Frames(6) == 0, "second screen: a second finger is ignored while the first is down");
+        f.Add(PointerFeed.Kind.Move, PointerFeed.Mouse, 50, 20); f.Add(PointerFeed.Kind.Down, PointerFeed.Mouse, 50, 20); f.Add(PointerFeed.Kind.Up, PointerFeed.Mouse, 50, 20);
+        Check(Frames(5) == 1 && f.X == 50, "second screen: a mouse click clicks once and the pointer stays");
+        Check(ListPages.Of(7, 7, 0) == (0, 7, 0, 1) && ListPages.Of(9, 7, 0) == (0, 6, 0, 2) && ListPages.Of(9, 7, 1) == (6, 3, 1, 2) && ListPages.Of(9, 7, 5) == (6, 3, 1, 2)
+            && ListPages.Of(0, 7, 3) == (0, 0, 0, 1) && ListPages.Of(3, 0, 2) == (2, 1, 2, 3), "second screen: a long plugin list is cut into pages that fit");
+        double v = 0; f.Add(PointerFeed.Kind.Down, 3, 60, 100); f.Add(PointerFeed.Kind.Move, 3, 90, 100); f.Add(PointerFeed.Kind.Up, 3, 90, 100);
+        for (int i = 0; i < 5; i++) { f.Step(); ui.Input(c, f.X, f.Y, f.Down, f.Pressed, f.Released); v = ui.Slider("s", new Box(10, 90, 100, 20), v, 0, 100, 1, MapColor.White); }
+        Check(Math.Abs(v - 50) < 1.5 || Math.Abs(v - 80) < 1.5, "second screen: a finger moves a slider (" + v + ")");
+        f.Add(PointerFeed.Kind.Down, 3, 50, 20); f.Drop();
+        Check(!f.Busy && Frames(2) == 0, "second screen: dropped input does nothing");
+        var sf = Path.Combine(Path.GetTempPath(), "rp-second-" + Guid.NewGuid().ToString("N") + ".ini");
+        var d = new MapSettings();
+        Check(!d.SecondPlan.On && !d.SecondInfo.On && d.SecondPlan.Monitor == "" && d.SecondInfo.Fill, "second screen: off by default");
+        d.SecondShare = 45; d.SecondPlan.On = true; d.SecondPlan.Monitor = @"\\.\DISPLAY2"; d.SecondPlan.Last = @"\\.\DISPLAY3";
+        d.SecondInfo.Monitor = @"\\.\DISPLAY3"; d.SecondInfo.Fill = false; d.SecondInfo.Place = "-900,40,600,500,0"; d.Save(sf);
+        var r = MapSettings.Load(sf); File.Delete(sf);
+        Check(r.SecondPlan.On && !r.SecondInfo.On && r.SecondShare == 45 && r.SecondPlan.Monitor == @"\\.\DISPLAY2" && r.SecondPlan.Last == @"\\.\DISPLAY3" && r.SecondPlan.Fill
+            && r.SecondInfo.Monitor == @"\\.\DISPLAY3" && !r.SecondInfo.Fill && r.SecondInfo.Place == "-900,40,600,500,0", "second screen: each window's settings saved and read back");
+    }
+
     private static int Main(string[] args)
     {
         string root = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "..", "..", "..", ".."));
@@ -117,6 +149,7 @@ internal static class Program
             new MapSettings { PadCopy = "J06+J01" }.Save(sf); var sl = MapSettings.Load(sf); File.Delete(sf);
             Check(sl.PadCopy == "J06+J01" && sl.PadPlan == "J05+J07" && sl.PadSettings == "None", "controller binding: saved and read back, LB+View the default");
         }
+        SecondPointer();
         Sectors();
         Burns();
         Crossings();
@@ -1895,6 +1928,18 @@ internal static class Program
             Check(mc.Find("DISTANCE", 0).X >= 0 && mc.Find("WAYPOINTS", 0).X < 0 && mc.Find("+ ADD WAYPOINT", 0).X < 0,
                 "the panel draws the route info tiles, and no waypoint list or ADD WAYPOINT");
             bmp.Save(Path.Combine(outDir, "route-plan" + sfx + ".png"), ImageFormat.Png);
+            // the Route Plan in a second-screen window: it fits, whole, in tall, wide and small windows, played back from a DrawList
+            foreach (var (ww, wh) in new[] { (640, 1400), (1900, 700), (576, 520), (480, 1044), (300, 250) })
+            {
+                float fpx = PlanPanel.FitPx(ww, wh, t2.Path, snap, true), fw = Math.Min(ww, fpx * 44);
+                var dl = new DrawList(); dl.Clear(ww, wh); dl.Measure = c.TextWidth;
+                var wui = new PanelUi(); wui.Input(dl, float.NaN, float.NaN, false, false, false);
+                var wh2 = PlanPanel.RoutePanel(wui, (ww - fw) / 2, 0, fw, wh, fpx, t2.Path, lim, 50000, snap.MaxAccel, "Ctrl+M", PlanPanel.CueRow.On, t2.LegLimits, snap);
+                if (wh >= 500) Check(wh2.Panel.Bottom <= wh && wh2.Panel.X >= -0.5f && wh2.Panel.Right <= ww + 0.5f, "second screen: the Route Plan fits a " + ww + " x " + wh + " window");
+                using var wb = new Bitmap(ww, wh); using var wg = Graphics.FromImage(wb);
+                wg.Clear(Color.Black); dl.Replay(new GdiMapCanvas(wg));
+                if (sfx == "") wb.Save(Path.Combine(outDir, "second-" + ww + "x" + wh + ".png"), ImageFormat.Png);
+            }
             // the route in flight, as on the full map (with its buttons) and on the HUD
             using (var fb = new Bitmap(1100, 480))
             using (var fg = Graphics.FromImage(fb))

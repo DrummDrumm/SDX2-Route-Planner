@@ -19,7 +19,7 @@ namespace SDX2_RoutePlanner;
 /// closing it goes back to the list. Changes apply at once and are saved when it closes. Tabs split it into pages: the map (window, pinned map), keys, the route,
 /// and the look (theme, its palette and colours). A key button waits for the next key with its Ctrl/Shift/Alt (Esc cancels, Backspace unbinds).
 /// </summary>
-internal sealed class SettingsScreen : MyGuiScreenBase
+internal sealed partial class SettingsScreen : MyGuiScreenBase
 {
     private const float RowH = 0.041f, W = 0.98f, H = 0.97f, SliderW = 0.15f;
     /// <summary>The window's own background stays this opaque at least, whatever the game's UI background setting: the
@@ -120,9 +120,9 @@ internal sealed class SettingsScreen : MyGuiScreenBase
 
     public override string GetFriendlyName() => "SDX2RoutePlannerSettings";
 
-    /// <summary>The page shown (kept while the game runs): 0 map, 1 keys, 2 route, 3 look, 4 help.</summary>
+    /// <summary>The page shown (kept while the game runs): 0 map, 1 keys, 2 route, 3 look, 4 second screen, 5 help.</summary>
     private static int page;
-    private static readonly string[] Pages = { "Panel", "Keys", "Route", "Look", "Help" };
+    private static readonly string[] Pages = { "Panel", "Keys", "Route", "Look", "2nd Screen", "Help" };
     /// <summary>The colour being edited on the Look page (a <see cref="MapTheme.Slots"/> index).</summary>
     private static int colorSlot;
     private bool syncing;
@@ -130,7 +130,7 @@ internal sealed class SettingsScreen : MyGuiScreenBase
     public override void RecreateControls(bool constructor)
     {
         base.RecreateControls(constructor);
-        layoutPreview = null;
+        layoutPreview = null; secondPreview = null;
         capturing = null; captureButton = null;
         var s = Plugin.Settings;
         var caption = AddCaption("Protogen Systems Map Companion Route Planner settings");
@@ -176,7 +176,8 @@ internal sealed class SettingsScreen : MyGuiScreenBase
                 EndColumn();
                 break;
             case 2: RoutePage(s, top, leftL, leftC, rightL, rightC); break;
-            case 4: HelpPage(top); break;
+            case 4: SecondPage(s, top, leftL, leftC, rightL, rightC); break;
+            case 5: HelpPage(top); break;
             default: LookPage(s, top, leftL, leftC, rightL, rightC); break;
         }
 
@@ -585,6 +586,11 @@ internal sealed class SettingsScreen : MyGuiScreenBase
             try { DrawLayout(lv); }
             catch (Exception e) { layoutPreview = null; Plugin.LogThrottled("screen layout preview failed: " + e.Message); }
         }
+        if (secondPreview is Vector4 sv)
+        {
+            try { DrawSecond(sv); }
+            catch (Exception e) { secondPreview = null; Plugin.LogThrottled("second screen preview failed: " + e.Message); }
+        }
         return true;
     }
 
@@ -600,6 +606,8 @@ internal sealed class SettingsScreen : MyGuiScreenBase
         s.Ultra = d.Ultra; SidePreview.ApplyQuality(d.Ultra);
         s.AvoidBodies = d.AvoidBodies; s.AvoidFields = d.AvoidFields; s.AvoidSectors = d.AvoidSectors; s.OffsetKm = d.OffsetKm; RouteExport.Offset = d.OffsetKm * 1000;
         s.KeyPlan = d.KeyPlan; s.KeyCopy = d.KeyCopy; s.KeySettings = d.KeySettings; s.PadPlan = d.PadPlan; s.PadCopy = d.PadCopy; s.PadSettings = d.PadSettings;
+        SecondScreen.SetPlan(false); SecondScreen.SetInfo(false);
+        s.SecondPlan.Set(d.SecondPlan); s.SecondInfo.Set(d.SecondInfo); s.SecondShare = d.SecondShare;
         Replan();
         RecreateControls(false);
     }

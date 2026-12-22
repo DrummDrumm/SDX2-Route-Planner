@@ -46,6 +46,20 @@ public sealed class MapSettings
     public bool FlightCues = true;
     /// <summary>The flight cues' panel at the top of the screen (MANUAL / AUTOPILOT, the next point); off: the markers alone.</summary>
     public bool TopPanel = true;
+    /// <summary>A second-screen window's settings: Monitor and Last are Windows device names ("" = Auto; the one it was last on).</summary>
+    public sealed class SecondWindow
+    {
+        public bool On;
+        /// <summary>Without a border in its place, else a normal window at Place ("x,y,w,h,maximised").</summary>
+        public bool Fill = true;
+        public string Monitor = "", Last = "", Place = "";
+        public void Set(SecondWindow o) { On = o.On; Fill = o.Fill; Monitor = o.Monitor; Last = o.Last; Place = o.Place; }
+    }
+    /// <summary>The second screen: the Route Plan and the flight info, each in its own window.</summary>
+    public readonly SecondWindow SecondPlan = new SecondWindow(), SecondInfo = new SecondWindow();
+    /// <summary>The share of the shared screen they ask for beside the map (%).</summary>
+    public int SecondShare = 30;
+    public static int ShareOk(int pct) => Math.Max(10, Math.Min(70, pct));
     /// <summary>The controller's buttons for the same actions as KeyPlan, KeyCopy and KeySettings (<see cref="PadCombo"/> text).</summary>
     public string PadPlan = "J05+J07", PadCopy = "None", PadSettings = "None";
     /// <summary>The route-in-flight readout, on the HUD and on the System Map's full map (its FLIGHT INFO button).</summary>
@@ -138,6 +152,17 @@ public sealed class MapSettings
                     case "KeyPin": s.KeyPin = KeyCombo.Parse(v).ToString(); keys = true; break;
                     case "KeyCopy": s.KeyCopy = KeyCombo.Parse(v).ToString(); keys = true; break;
                     case "KeySettings": s.KeySettings = KeyCombo.Parse(v).ToString(); keys = true; break;
+                    case "SecondPlan": s.SecondPlan.On = B(v, false); break;
+                    case "SecondInfo": s.SecondInfo.On = B(v, false); break;
+                    case "SecondShare": s.SecondShare = ShareOk((int)D(v, 30)); break;
+                    case "SecondPlanFill": s.SecondPlan.Fill = B(v, true); break;
+                    case "SecondInfoFill": s.SecondInfo.Fill = B(v, true); break;
+                    case "SecondPlanMonitor": s.SecondPlan.Monitor = v; break;
+                    case "SecondInfoMonitor": s.SecondInfo.Monitor = v; break;
+                    case "SecondPlanLast": s.SecondPlan.Last = v; break;
+                    case "SecondInfoLast": s.SecondInfo.Last = v; break;
+                    case "SecondPlanWindow": s.SecondPlan.Place = v; break;
+                    case "SecondInfoWindow": s.SecondInfo.Place = v; break;
                     case "PadPlan": s.PadPlan = PadCombo.Parse(v).ToString(); break;
                     case "PadCopy": s.PadCopy = PadCombo.Parse(v).ToString(); break;
                     case "PadSettings": s.PadSettings = PadCombo.Parse(v).ToString(); break;
@@ -243,7 +268,10 @@ public sealed class MapSettings
         var sb = new StringBuilder();
         sb.AppendLine("# Protogen Systems Map Companion Route Planner settings. Keys are Ctrl/Shift/Alt plus a game key name (M, F8, OemQuestion...), or None.");
         void L(string k, object v) => sb.Append(k).Append('=').AppendLine(Convert.ToString(v, CultureInfo.InvariantCulture));
-        L("KeyMap", KeyMap); L("KeyPlan", KeyPlan); L("KeyPin", KeyPin); L("KeyCopy", KeyCopy); L("KeySettings", KeySettings); L("PadPlan", PadPlan); L("PadCopy", PadCopy); L("PadSettings", PadSettings); L("KeyPanel", KeyPanel); L("PanelRight", PanelRight);
+        L("KeyMap", KeyMap); L("KeyPlan", KeyPlan); L("KeyPin", KeyPin); L("KeyCopy", KeyCopy); L("KeySettings", KeySettings); L("SecondShare", SecondShare);
+        foreach (var (n, w) in new[] { ("SecondPlan", SecondPlan), ("SecondInfo", SecondInfo) })
+        { L(n, w.On); L(n + "Fill", w.Fill); L(n + "Monitor", w.Monitor); L(n + "Last", w.Last); L(n + "Window", w.Place); }
+        L("PadPlan", PadPlan); L("PadCopy", PadCopy); L("PadSettings", PadSettings); L("KeyPanel", KeyPanel); L("PanelRight", PanelRight);
         L("OnlyInCockpit", OnlyInCockpit); L("FollowHeading", FollowHeading); L("ShipIconFromShip", ShipIconFromShip); L("ShipIconSide", ShipIconSide); L("PerShip", PerShip); L("FlightCues", FlightCues); L("TopPanel", TopPanel); L("FlightInfoHud", FlightInfoHud); L("FlightInfoMap", FlightInfoMap); L("InfoX", InfoX); L("InfoY", InfoY); L("InfoSize", InfoSize); L("CueStyle", Cues.ToString()); L("CopyAs", CopyFormat.ToString()); L("HideCrosshair", HideCrosshair); L("HudX", HudX); L("HudY", HudY); L("HudSize", HudSize); L("Ultra", Ultra); L("DefaultGridKm", DefaultGridKm); L("ShowMapWithNav", ShowMapWithNav); L("KeepNavOpen", KeepNavOpen); L("PlanSide", PlanSide); L("PreviewSize", PreviewSize); L("PlanX", PlanX); L("PlanY", PlanY); L("PlanScale", PlanScale); L("Theme", Theme);
         L("Pip", Pip); L("PipCorner", PipCorner); L("PipSize", PipSize); L("PipThirdPerson", PipThirdPerson); L("PipSpeedZoom", PipSpeedZoom);
         L("AvoidBodies", AvoidBodies); L("AvoidFields", AvoidFields); L("AvoidSectors", AvoidSectors); L("OffsetKm", OffsetKm);

@@ -57,6 +57,12 @@ public static class MapHelp
             "- LB + View opens the list and the Route Plan (again closes them). The controller buttons for it, Copy route plan and the settings list are set on the Keys tab (Copy and settings unbound at first).\n" +
             "- D-pad and A work the Route Plan's buttons. B is back, and closes what is up."),
 
+        ("ON A SECOND SCREEN",
+            "- 2nd Screen tab: the Route Plan and the flight info can each have a window on another monitor, by mouse or touch. They never take focus from the game. EDIT TEXT opens in the game.\n" +
+            "- With another Protogen plugin's second screen on too, they share the monitor: a row of buttons across the top shows or hides each window, and Edit layout moves and sizes them.\n" +
+            "- CLOSE, or closing a window, hides it; its button in the row brings it back. They need a second monitor: with one, no window opens, and they come back by themselves once there is a second.\n" +
+            "- Each window has its own Monitor setting, so they can stand on different monitors, each with its own row of buttons. Auto puts a window with the others. The monitor the game is on is never used."),
+
         ("THE LOOK",
             "- Six themes for the panels: Classic, Tachi, UNN, Belter, Protogen, OPA. The Look tab changes the theme and its colours."),
 
