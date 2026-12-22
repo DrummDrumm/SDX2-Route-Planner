@@ -23,7 +23,6 @@ internal sealed partial class SettingsScreen
     private readonly SecondScreenHub.Editor secondEditor = new SecondScreenHub.Editor();
     private RectangleF secondArea; // the area below the row of buttons in the picture, in screen pixels
     private string secondHover;
-    private static int pluginsPage; // of PLUGINS ON IT
     /// <summary>From the window's bottom edge up to the middle of the last row above its buttons.</summary>
     private const float ListClear = 0.125f;
 
@@ -40,18 +39,16 @@ internal sealed partial class SettingsScreen
         if (SecondScreen.Waits) { Label("Needs a second monitor", "There is no monitor beside the game's, so no window opens. They open by themselves once there is one."); y += RowH; }
         Check("Fill its place", "Both windows without a border, filling their place on the monitor. Off: normal windows you move and size. On a shared second screen every window fills its place.",
             SecondScreen.Fills, v => SecondScreen.Fills = v);
-        Slider("Share", s.SecondShare, 10, 70, v => { s.SecondShare = (int)Math.Round(v); SecondScreen.Relayout(); }, v => (int)Math.Round(v) + " %",
-            "How much of the shared second screen the planner asks for beside the 3D Star Map, until you place the windows yourself.");
 
         var hub = SecondScreen.Hub;
         Section("SHARED SECOND SCREEN");
-        ButtonPair(("Edit on 2nd screen", "Puts the layout editor over every monitor in use, never the game's: drag each window to move it, an edge or corner to size it; Next screen moves the picked one to another monitor. Done (top right) ends it. The Edit layout button in the second screen's row of buttons does the same.", () =>
+        ButtonPair(("Edit on 2nd screen", "Puts the layout editor over every monitor in use, never the game's: drag each window to move it, an edge or corner to size it, and the arrows on it to send it to another monitor. Done (top right) ends it. The Edit layout button in the second screen's row of buttons does the same.", () =>
             {
                 if (SecondScreen.OneMonitor) note = "The editor needs a second monitor: it would cover the game.";
                 else if (!hub.StartEdit()) note = SecondScreenHub.EditingAny ? "The layout is already being edited on the second screen." : "No second screen is on to edit.";
                 else note = "Editing the layout on the second screen: Done (top right) ends it.";
             }),
-            ("Reset layout", "Every window back to its automatic place: the map takes the rest of the monitor, the others share a column beside it.", () =>
+            ("Reset layout", "Every window back to its automatic place, sized to fit the monitor and what it shows.", () =>
             {
                 SecondScreenHub.ResetLayout();
                 SecondScreen.Relayout();
@@ -70,29 +67,9 @@ internal sealed partial class SettingsScreen
         y += RowH * 0.55f;
         Label("Right-click: its automatic place again.", null);
         y += RowH * 0.7f;
-        Section("PLUGINS ON IT");
-        var all = hub.All();
-        if (all.Count == 0) { Label("No Protogen plugin with a second screen is loaded.", null); y += RowH; }
-        // down to the buttons along the bottom of the window, and no further
-        int rows = (int)Math.Floor((H / 2 - ListClear - y) / RowH) + 1;
-        var (first, count, at, pages) = ListPages.Of(all.Count, rows, pluginsPage);
-        pluginsPage = at;
-        foreach (var m in all.GetRange(first, count))
-        {
-            var mm = m;
-            bool on = mm.Read("On", mm.Wanted);
-            string state = !on ? "off" : !mm.Wanted ? "on" : mm.Shown ? "shown" : "hidden";
-            Label(Short(mm.Name, 18) + ": " + state, mm.Name + "'s second-screen window.");
-            ButtonPair(
-                (mm.Wanted ? (mm.Shown ? "Hide" : "Show") : null, "Shows or hides its window for now (not saved: the next world opens it again).", () => { try { mm.SetShown(!mm.Shown); } catch { } }),
-                (on ? "Turn off" : "Turn on", "Switches " + mm.Name + "'s second screen on or off (saved in its own settings).",
-                    () => { if (!mm.Write("On", !on)) note = "Switch " + mm.Name + " in its own settings (update it for this)."; }), controlX);
-        }
-        if (pages > 1)
-        {
-            Label("Page " + (at + 1) + " of " + pages, all.Count + " second-screen windows.");
-            ButtonPair((at > 0 ? "Previous" : null, "The windows before these.", () => pluginsPage = at - 1), (at < pages - 1 ? "Next" : null, "More windows.", () => pluginsPage = at + 1), controlX);
-        }
+        Section("WINDOWS");
+        if (hub.All().Count == 0) { Label("No Protogen plugin with a second screen is loaded.", null); y += RowH; }
+        else y = SecondScreenKeys.Add(Controls, hub, labelX, y, W / 2 - 0.03f - labelX, H / 2 - ListClear, said => { note = said; SecondScreen.Relayout(); RecreateControls(false); });
         EndColumn();
     }
 
@@ -102,7 +79,7 @@ internal sealed partial class SettingsScreen
         var l = SecondScreenHub.Choices();
         int at = l.FindIndex(k => k.Key == saved);
         if (at < 0) { at = l.Count; l.Add(new KeyValuePair<string, string>(saved, "Auto (the one picked isn't free)")); }
-        Combo("Monitor", "Which monitor " + window + " opens on. Auto: with the other plugins' windows. The monitor the game is on is never used, so it isn't listed.",
+        Combo(window + " monitor", "Which monitor " + window + " opens on. Auto: with the other plugins' windows. The monitor the game is on is never used, so it isn't listed.",
             l.ConvertAll(k => k.Value), at, i => { set(l[i].Key); RecreateControls(false); });
     }
 
