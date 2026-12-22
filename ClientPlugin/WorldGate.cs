@@ -26,7 +26,7 @@ internal static class WorldGate
     {
         begun = false;
         MapLoaded = FindMap();
-        Plugin.Log(MapLoaded ? "SDX2 System Map is loaded: it draws the planned route" : "SDX2 System Map isn't loaded: the route shows in the Route Plan only");
+        Plugin.Log(MapLoaded ? "3D Star Map is loaded: it draws the planned route" : "3D Star Map isn't loaded: the route shows in the Route Plan only");
         startedAt = now;
         inModList = HasFlipAndBurn();
         if (inModList) Begin();

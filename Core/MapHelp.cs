@@ -15,28 +15,28 @@ public static class MapHelp
             "This is a read-only planner: it flies nothing and writes to no block. It only runs in worlds with SDX2's Flip and Burn mod. Elsewhere only this window opens."),
 
         ("THE MAP",
-            "The planner has no map of its own. With the SDX2 System Map plugin loaded as well, the planned route is drawn on that map: the line from your ship, your waypoints, the detours, the flip point and the stop.\n" +
+            "The planner has no map of its own. With the 3D Star Map plugin loaded as well, the planned route is drawn on that map: the line from your ship, your waypoints, the detours, the flip point and the stop.\n" +
             "- The planner hands the map the route about once a second while one is planned. Nothing else passes between the two.\n" +
-            "- Without the System Map everything still works: the route is in the Route Plan and in the GPS list."),
+            "- Without the 3D Star Map everything still works: the route is in the Route Plan and in the GPS list."),
 
         ("PICKING A DESTINATION",
             "- An entry in Flip and Burn's N list. With Keep the N list open on a pick (settings) the list is opened again after the pick.\n" +
             "- A saved GPS point: select it on the terminal's GPS tab and click Send to route planner. " +
             "Such a destination is kept in the planner only: Flip and Burn's own pick and its HUD marker stay as they are.\n" +
             "- Stations: none are built in. A station is known and routed to only when its GPS point, named region.place.STN, is in your own GPS list, or it is among the points of interest you have discovered.\n" +
-            "- Waypoints: add, drag and remove them on the System Map (Shift+right-click); the route goes through them in order."),
+            "- Waypoints: add, drag and remove them on the 3D Star Map (Shift+right-click); the route goes through them in order."),
 
         ("THE ROUTE PLAN",
             "- Top speed, and thrust caps for the burn and for the brake. A lower brake cap starts the flip earlier.\n" +
             "- Set for: < > picks what those three set, the whole route or one leg (the stretch ending at a point), e.g. a lower thrust on the last leg. A leg with its own settings shows (own); ROUTE'S puts it back on the route's. They go in the GPS list as cap, burn and brake on that point's line.\n" +
             "- Cues: MANUAL shows the flight cues while you fly the route yourself (the line naming the next point, and the nose and burn markers); OFF hides them. While the Route Autopilot flies the ship they show what it is doing, for the list in its block, and the button says AUTOPILOT. Run go after flying by hand and the script flies on from where the ship is on its list; the plan here moves to the same point. The panel at the top adds BRAKE while it is time to brake, and during the script's own brake command; Top panel in the settings (Route tab) turns that panel off and leaves the markers.\n" +
-            "- Flight info: the route being flown in figures (destination and ETA, next point, flip, sector border, speed, water). On the System Map's full map, FLIGHT INFO shows it there and SHOW ON HUD puts it on your screen; the HUD one is also in the settings, and is dragged into place in the screen layout.\n" +
+            "- Flight info: the route being flown in figures (destination and ETA, next point, flip, sector border, speed, water). On the 3D Star Map's full map, FLIGHT INFO shows it there and SHOW ON HUD puts it on your screen; the HUD one is also in the settings, and is dragged into place in the screen layout.\n" +
             "- On a parabolic route the cues say TURN at each point: hold the nose on the turn's mark (it doesn't move) at the thrust shown until the countdown ends, then fly on straight.\n" +
             "- Detours round worlds, Keep out of asteroid fields and Avoid extra sector changes (Route tab) bend the route round what's in the way: worlds, the Belt, the Trojans and Greeks, and sectors (each another server) you neither start nor end in.\n" +
             "- Route info: the big figures (distance, ETA, top speed, water left on arrival), the burn / coast / brake timeline, then where it goes and stops, how it flies, the burn, flip, water, closing speed and the sector borders it crosses.\n" +
             "- Offset: how far short of the destination the route stops.\n" +
             "- COPY GPS LIST and EDIT TEXT: see Copying the plan. " +
-            "CANCEL ROUTE drops the planned route (destination, waypoints, bends and leg settings); Flip and Burn's own pick and the autopilot block are left as they are. CLOSE puts the panel away until the list is opened again or the destination changes. Closing the N list leaves it up (hold the cursor key to click it); Esc or the plan key puts it away. On the System Map's full map, the ROUTE PLAN button brings it back.\n" +
+            "CANCEL ROUTE drops the planned route (destination, waypoints, bends and leg settings); Flip and Burn's own pick and the autopilot block are left as they are. CLOSE puts the panel away until the list is opened again or the destination changes. Closing the N list leaves it up (hold the cursor key to click it); Esc or the plan key puts it away. On the 3D Star Map's full map, the ROUTE PLAN button brings it back.\n" +
             "- Esc closes the list and the Route Plan without opening the pause menu."),
 
         ("COPYING THE PLAN",
@@ -50,7 +50,7 @@ public static class MapHelp
             "- The text is the route from where your ship was when you copied. Move far and copy again. The planner does not look for asteroids: Flip and Burn's own warning is the one to watch."),
 
         ("WATER",
-            "- The Route Plan's figures show the water like the System Map does: \"Water  now 64 % → 47 % @ Ceres, max 60 % thrust\", in the warning colour when the route leaves under 10 % (or runs the tanks dry).\n" +
+            "- The Route Plan's figures show the water like the 3D Star Map does: \"Water  now 64 % → 47 % @ Ceres, max 60 % thrust\", in the warning colour when the route leaves under 10 % (or runs the tanks dry).\n" +
             "- The GPS list text carries the route's water figure on its second line."),
 
         ("CONTROLLER",
@@ -86,7 +86,7 @@ public static class MapHelp
 
         ("IF SOMETHING'S WRONG",
             "- No panel, no keys: the world has no Flip and Burn mod, you're in admin mode or spectator, or Only in cockpit is on and you're on foot.\n" +
-            "- The route isn't on the System Map: that plugin isn't loaded, or its version doesn't draw planner routes yet.\n" +
+            "- The route isn't on the 3D Star Map: that plugin isn't loaded, or its version doesn't draw planner routes yet.\n" +
             "- A station is missing: discover it in game, or add its GPS point, named region.place.STN, to your GPS list.\n" +
             "- A key does something else too: it is also one of the game's controls (it shows (!) on the Keys tab); rebind it.\n" +
             "- The settings file is Storage\\SDX2_RoutePlanner.ini in the game's AppData folder; ships' own settings are in Storage\\SDX2_RoutePlanner_Ships. One not used for 30 days is removed (counted back from the ship you used last); that ship then starts from the set for all ships."),

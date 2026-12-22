@@ -60,7 +60,7 @@ own and your faction's bases, a gravity check along the route, and any asteroid 
 2. Pick a destination: an entry in the list, or a saved GPS point (**Send to route planner** on the terminal's GPS
    tab). A destination sent from the GPS tab is kept in the planner only; Flip and Burn's own pick and HUD marker
    stay as they are.
-3. Add waypoints on the System Map (Shift+right-click; drag to move them), and in the Route Plan set the top speed and the thrust caps for the burn and the brake. They
+3. Add waypoints on the 3D Star Map (Shift+right-click; drag to move them), and in the Route Plan set the top speed and the thrust caps for the burn and the brake. They
    apply to the whole route, or, with the **Set for** row's `<` `>` arrows, to one leg (the stretch that ends at a
    point): for example 30 % thrust and 800 m/s on the last leg into a station. A leg with its own settings is marked
    "(own)"; **ROUTE'S** puts it back on the route's settings.
@@ -75,7 +75,7 @@ own and your faction's bases, a gravity check along the route, and any asteroid 
 M alone stays the game's symmetry key. Every key can be changed on the settings window's Keys tab, and the Help tab
 there has the full instructions.
 
-The Route Plan sits beside the N list, on the side away from the System Map's map window (left if that plugin isn't
+The Route Plan sits beside the N list, on the side away from the 3D Star Map's map window (left if that plugin isn't
 loaded); **Route Plan side** on the Panel tab can fix it to the left or right instead. The Panel tab's screen layout shows
 the whole screen. Drag the Route Plan there to put it anywhere, use the wheel over it
 to size it, and right-click it to put it back beside the N list. The other plugins' HUD panels that allow it (the System
@@ -84,9 +84,9 @@ Map's map window and pinned map, for example) drag and size there too.
 Also here: a route-figures app for the Virtual Displays plugin's cockpit screens, the shared HUD areas, themes for
 the panels, per-ship settings, and `RouteApi` for other plugins (type `SDX2_RoutePlanner.RouteApi`).
 
-## With SDX2 System Map
+## With 3D Star Map
 
-The planner has no map. While a route is planned it publishes that route, about once a second, for the System Map
+The planner has no map. While a route is planned it publishes that route, about once a second, for the 3D Star Map
 to draw: the line from your ship through each point to the stop, and the points themselves (waypoints, detours, flip
 points, bend points, sector border crossings labelled like "Border DX6 > DX1", the stop). It is published inside the game process only, under the name `Protogen.SystemMap.Route`;
 nothing is written to a file, a block or the network. The route is withdrawn when it is cleared, when the world is
@@ -126,7 +126,7 @@ The Route Plan has **COPY GPS LIST** and **EDIT TEXT**. EDIT TEXT opens a window
 change it and copy it with **Copy for Autopilot** (the flight list, for the Route Autopilot script) or **Copy for
 NAVOS** (Journey steps). Ctrl+Shift+M copies the plan too. Nothing is written anywhere but your clipboard.
 
-With the System Map plugin loaded, a destination picked on its full-screen map (Shift+click) brings the Route Plan
+With the 3D Star Map plugin loaded, a destination picked on its full-screen map (Shift+click) brings the Route Plan
 up on the map itself; CLOSE puts it away until you pick another destination or open the map again. While it is
 away, a ROUTE PLAN button in its place brings it back (with no route yet, it says how to pick a destination). On the
 map, the panel and its button are drawn in the map's own theme, and follow it when you switch themes there.
@@ -156,7 +156,7 @@ one heading. Before the turn, NEXT TURN shows where the mark will be.
 - **GPS lines**: the points alone, one `GPS:name:x:y:z:` per line, for the GPS tab or any other script.
 
 The list in the EDIT TEXT window can be edited. **Apply to route** makes the edited list the planner's route, and
-the System Map then draws it:
+the 3D Star Map then draws it:
 
 - add, delete or move GPS lines (a new last line is a new destination, any other new line a waypoint);
 - change `top`, `burn` and `brake`;
@@ -216,7 +216,7 @@ look for asteroids; Flip and Burn's own warning is the one to watch.
 `PB Autopilot/Protogen Systems - Route Autopilot.cs` is a programmable-block script that flies a flight list in the
 form above. With its instructions it is longer than the 100,000 characters a block's editor takes, so paste
 `Protogen Systems - Route Autopilot (paste this).cs` into the block: the same code without the comments
-(`python make-paste.py` in that folder makes it again after a change). The same short form is on the [Steam Workshop](https://steamcommunity.com/sharedfiles/filedetails/?id=3857092110): subscribe, then pick it in the block's Edit → Browse Scripts. The plugin never writes to it or runs it. While the script flies a list on the ship you control, the plugin reads that block's Custom Data (the list and the script's Status section) and shows the list being flown on the System Map. You put the list
+(`python make-paste.py` in that folder makes it again after a change). The same short form is on the [Steam Workshop](https://steamcommunity.com/sharedfiles/filedetails/?id=3857092110): subscribe, then pick it in the block's Edit → Browse Scripts. The plugin never writes to it or runs it. While the script flies a list on the ship you control, the plugin reads that block's Custom Data (the list and the script's Status section) and shows the list being flown on the 3D Star Map. You put the list
 in the block's Custom Data yourself, typed or pasted, and run the block with the argument `go`. The script reads
 its own Custom Data by itself whenever it changes.
 
@@ -263,7 +263,7 @@ there), including the two example lists the planner's tests write to `previews/`
 ## Installing, bugs and questions
 
 - **Plugin:** in Pulsar's plugin list (PluginHub), "Protogen Systems Map Companion Route Planner". Enable it and
-  restart the game. It runs beside SDX2 System Map, which draws the route.
+  restart the game. It runs beside 3D Star Map, which draws the route.
 - **Route Autopilot script:** on the Steam Workshop as [Protogen Systems - Route Autopilot](https://steamcommunity.com/sharedfiles/filedetails/?id=3857092110), or paste
   `PB Autopilot/Protogen Systems - Route Autopilot (paste this).cs` into a programmable block yourself. On SDX2,
   scripts need script access from the server's support first.
