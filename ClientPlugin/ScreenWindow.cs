@@ -58,6 +58,7 @@ internal sealed class ScreenWindow : Form
 
     private void Fill(bool wantFull, bool centred = false)
     {
+        bool was = full;
         full = wantFull;
         placing = true; // the border change resizes it before it's in place: nothing is noted meanwhile
         try
@@ -77,6 +78,7 @@ internal sealed class ScreenWindow : Form
         }
         finally { placing = false; }
         Sizes(); Track();
+        if (was != wantFull) SecondScreenHub.Relist(this);
     }
 
     private void Sizes() { width = Math.Max(1, ClientSize.Width); height = Math.Max(1, ClientSize.Height); }
@@ -115,10 +117,9 @@ internal sealed class ScreenWindow : Form
 
     protected override bool ShowWithoutActivation => true;
 
-    private const int WS_EX_NOACTIVATE = 0x08000000, WS_EX_APPWINDOW = 0x00040000;
     protected override CreateParams CreateParams
     {
-        get { var p = base.CreateParams; p.ExStyle |= WS_EX_NOACTIVATE | WS_EX_APPWINDOW; return p; }
+        get { var p = base.CreateParams; p.ExStyle = SecondScreenHub.Listed(p.ExStyle, full); return p; }
     }
 
     protected override void OnHandleCreated(EventArgs e)
