@@ -122,7 +122,7 @@ public class Plugin : IPlugin
             if (Sandbox.Game.World.MySession.Static == null) return;
             CheckShip();
             SettingsScreen.CheckHotkey();
-            if (!WorldGate.Update(Now)) return; // not an SDX2 world: stay off
+            if (!WorldGate.Update(Now)) { SecondScreen.Hub.Tick(); return; } // not an SDX2 world: stay off (but the settings' layout editor works there)
             PlayGuard.Update(Now);
             GamePad.Poll(Now);
             SecondScreen.Update(Now);

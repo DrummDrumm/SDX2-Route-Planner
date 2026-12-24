@@ -45,6 +45,7 @@ internal sealed partial class SettingsScreen
         ButtonPair(("Edit on 2nd screen", "Puts the layout editor over every monitor in use, never the game's: drag each window to move it, an edge or corner to size it, and the arrows on it to send it to another monitor. Done (top right) ends it. The Edit layout button in the second screen's row of buttons does the same.", () =>
             {
                 if (SecondScreen.OneMonitor) note = "The editor needs a second monitor: it would cover the game.";
+                else if (Sandbox.Game.World.MySession.Static == null) note = "Load a world first: the layout can't be edited from the main menu.";
                 else if (!hub.StartEdit()) note = SecondScreenHub.EditingAny ? "The layout is already being edited on the second screen." : "No second screen is on to edit.";
                 else note = "Editing the layout on the second screen: Done (top right) ends it.";
             }),
