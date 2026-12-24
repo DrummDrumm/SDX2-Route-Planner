@@ -983,7 +983,9 @@ var w = pts[i];
 if (w.Kind != "waypoint" && w.Kind != "curve") continue;
 var a = w.Pos - (i > 0 ? pts[i - 1].Pos : start); var b = pts[i + 1].Pos - w.Pos;
 double la = a.Length(), lb = b.Length();
-w.Kind = la > 1 && lb > 1 && Vector3D.Dot(a, b) / (la * lb) > CurveCos ? "curve" : "waypoint";
+double cos = la > 1 && lb > 1 ? Vector3D.Dot(a, b) / (la * lb) : -1;
+bool within = Math.Min(la, lb) * Math.Sqrt(Math.Max(0, (1 - cos) / 2)) <= Cut(w); // the most aiming ahead can cut
+w.Kind = cos > CurveCos && (within || w.Name != null && w.Name.StartsWith("Arc to ")) ? "curve" : "waypoint";
 pts[i] = w;
 }
 }

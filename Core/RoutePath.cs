@@ -14,6 +14,8 @@ public struct Waypoint
     public bool User;
     /// <summary>For your own waypoints: the point you picked in F&amp;B's list.</summary>
     public V3 Pick;
+    /// <summary>On an autopilot's flight list: how far inside the point its turn may cut (m; 0 elsewhere).</summary>
+    public double Reach;
 }
 
 /// <summary>
@@ -172,8 +174,20 @@ public static class DetourPlanner
 
     /// <summary>Where the corners round w go: a little outside its clearance (an obstacle: outside its sphere; a known
     /// well: <see cref="WellGap"/> outside it, the legs between are tangent to that sphere so they never dip in).</summary>
-    private static double CornerRadius(SystemData.World w, double clearance) =>
-        w.IsField ? (w.Radius + FieldGap) * 1.01 : w.IsObstacle ? w.Radius * Slack : InWell(w) || NoWell(w) ? w.Radius + Clear(w, clearance) : w.Radius + clearance * Slack;
+    private static double CornerRadius(SystemData.World w, double clearance)
+    {
+        if (w.IsField) return (w.Radius + FieldGap) * 1.01;
+        if (w.IsObstacle) return w.Radius * Slack;
+        if (!InWell(w) && !NoWell(w)) return w.Radius + clearance * Slack;
+        double r = w.Radius + Clear(w, clearance);
+        return InWell(w) ? Math.Max(r, Math.Min(r + TurnGap, w.Well + WellGap)) : r + TurnGap;
+    }
+
+    /// <summary>
+    /// A corner round a world is this much higher than the route has to stay: the ship turns there at kilometres a second
+    /// and cuts inside it (a corner 4 km over Mercury's hills was flown into them, 2026-12-23).
+    /// </summary>
+    public const double TurnGap = 7000;
 
     /// <summary>Just outside a station's or grid's sphere, straight out from its centre through p (toward the target when p is at the centre).</summary>
     public static V3 Out(SystemData.World w, V3 p, V3 target)

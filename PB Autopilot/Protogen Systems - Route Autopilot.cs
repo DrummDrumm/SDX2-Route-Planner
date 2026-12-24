@@ -67,9 +67,10 @@
 //  The script does not know where worlds, asteroids or other ships are: the points you give it are the route.
 //
 // FLYING
-//  - It turns the drives toward where it needs to push, burns, flips and brakes. Through points that bend the
-//    path only a little (under 25 degrees, as along an arc) are flown as one curve, aiming a few seconds ahead
-//    along it; sharper ones are turned at, slowing only enough to make the turn within the point's reach.
+//  - It turns the drives toward where it needs to push, burns, flips and brakes. A through point is turned at,
+//    slowing to a speed planned to cut no further inside it than its reach (or clear); a strong ship at speed can
+//    cut a few km more, so keep points round a world well clear of it. Points close together that bend the path
+//    only a little (along an arc) are flown as one curve, aiming a few seconds ahead along it.
 //  - Taking over: touch any movement or turn control in a seat and it lets go of thrusters and gyros at once (you
 //    fly it). On a route, input shorter than TakeoverAfter (2 s) is a nudge: when you let go, the autopilot takes
 //    the ship back and flies on. Held 2 s (or the dampeners switched on) it shuts off there and then: state
@@ -1333,7 +1334,9 @@ public static class Nav
     }
 
     /// <summary>Sorts the through points: one that bends the path only a little is part of a curve (flown aiming
-    /// ahead along it), a sharper one is a corner (turned at). <paramref name="start"/>: where the ship is.</summary>
+    /// ahead along it), a sharper one is a corner (turned at). <paramref name="start"/>: where the ship is.
+    /// Aiming ahead cuts inside the point, so it is only for a point where that stays within its cut (or one of an arc
+    /// the planner drew): a 20 degree bend round Mercury between long legs was cut by 6 km, into the ground (2026-12-23).</summary>
     public static void Shape(List<Wp> pts, Vector3D start)
     {
         for (int i = 0; i < pts.Count - 1; i++)
@@ -1342,7 +1345,9 @@ public static class Nav
             if (w.Kind != "waypoint" && w.Kind != "curve") continue;
             var a = w.Pos - (i > 0 ? pts[i - 1].Pos : start); var b = pts[i + 1].Pos - w.Pos;
             double la = a.Length(), lb = b.Length();
-            w.Kind = la > 1 && lb > 1 && Vector3D.Dot(a, b) / (la * lb) > CurveCos ? "curve" : "waypoint";
+            double cos = la > 1 && lb > 1 ? Vector3D.Dot(a, b) / (la * lb) : -1;
+            bool within = Math.Min(la, lb) * Math.Sqrt(Math.Max(0, (1 - cos) / 2)) <= Cut(w); // the most aiming ahead can cut
+            w.Kind = cos > CurveCos && (within || w.Name != null && w.Name.StartsWith("Arc to ")) ? "curve" : "waypoint";
             pts[i] = w;
         }
     }

@@ -476,28 +476,28 @@ internal static class Program
             Check(wellUp.Count >= 2 && Math.Abs(V3.Distance(wellUp[0].Pos, earth.Pos) - (earth.Well + DetourPlanner.WellGap)) < 1, "gravity well: take-off climbs to 5 km outside it");
             earth.Well = wasWell;
         }
-        // the ship's thrust against the world's gravity (1.5x margin): as low as 3 km over the hills when it holds,
-        // higher where it doesn't, outside the well when it can't hold anywhere in it; above any atmosphere
+        // the ship's thrust against the world's gravity (1.5x margin): as low as 10 km over the hills when it holds
+        // (3 km, and TurnGap for the turns there), higher where it doesn't, outside the well when it can't hold anywhere in it; above any atmosphere
         try
         {
             earth.Well = R * 1.6; earth.Hills = R * 1.04; earth.SurfaceG = 9.81; earth.Falloff = 7;
             var ea = earth.Pos + new V3(-900e3, 0, 0); var eb = earth.Pos + new V3(900e3, 0, 0);
             double Lowest(double accel) { DetourPlanner.ShipAccel = accel; var wp = DetourPlanner.Plan(ea, eb, "X"); return wp.Count == 0 ? 0 : LowestOver(ea, wp, eb, earth); }
-            double strong = Lowest(20), want = earth.Hills + DetourPlanner.SurfaceGap;
-            Check(strong >= want - 1 && strong < want + 3e3, "thrust holds (20 m/s² vs 1 g): round Earth 3 km over its hills (" + Km(strong - earth.Hills) + " over them)");
+            double strong = Lowest(20), want = earth.Hills + DetourPlanner.SurfaceGap + DetourPlanner.TurnGap;
+            Check(strong >= want - 1 && strong < want + 3e3, "thrust holds (20 m/s² vs 1 g): round Earth 10 km over its hills (" + Km(strong - earth.Hills) + " over them)");
             double weakR = DetourPlanner.SafeRadius(earth, 5), weak = Lowest(5);
-            Check(Near(weakR, earth.Hills * Math.Pow(1.5 * 9.81 / 5, 1 / 7.0), 1) && weak >= weakR - 1 && weak < weakR + 3e3
+            Check(Near(weakR, earth.Hills * Math.Pow(1.5 * 9.81 / 5, 1 / 7.0), 1) && weak >= weakR + DetourPlanner.TurnGap - 1 && weak < weakR + DetourPlanner.TurnGap + 3e3
                   && DetourPlanner.GravityAt(earth, weakR) * DetourPlanner.GravityMargin <= 5 + 1e-6,
-                  "weak thrust (5 m/s²): only as low as 1.5x the pull is held (" + Km(weak - R) + " up, " + (DetourPlanner.GravityAt(earth, weak) / 9.81).ToString("0.00") + " g)");
+                  "weak thrust (5 m/s²): 7 km over where 1.5x the pull is held (" + Km(weak - R) + " up, " + (DetourPlanner.GravityAt(earth, weak) / 9.81).ToString("0.00") + " g)");
             double none = Lowest(0.5);
             Check(none >= earth.Well && none <= earth.Well + DetourPlanner.WellGap * 1.2, "too weak to hold anywhere in the well: outside it (" + Km(none - earth.Well) + " outside)");
             double unknown = Lowest(0);
             Check(unknown >= earth.Well, "thrust not known: outside the well");
             DetourPlanner.ShipAccel = 20;
             var tUp = DetourPlanner.Plan(ground, farSide, "F");
-            Check(tUp.Count >= 1 && Near(V3.Distance(tUp[0].Pos, earth.Pos), want, 1), "thrust holds: take-off climbs to 3 km over the hills (" + Km(V3.Distance(tUp[0].Pos, earth.Pos) - R) + " up)");
+            Check(tUp.Count >= 1 && Near(V3.Distance(tUp[0].Pos, earth.Pos), (want - DetourPlanner.TurnGap), 1), "thrust holds: take-off climbs to 3 km over the hills (" + Km(V3.Distance(tUp[0].Pos, earth.Pos) - R) + " up)");
             var tDown = DetourPlanner.Plan(lowStart, earth.Pos + new V3(101e3, 0, 0), "B");
-            Check(tDown.Count >= 1 && Near(V3.Distance(tDown[tDown.Count - 1].Pos, earth.Pos), want, 1), "thrust holds: landing comes down from 3 km over the hills");
+            Check(tDown.Count >= 1 && Near(V3.Distance(tDown[tDown.Count - 1].Pos, earth.Pos), (want - DetourPlanner.TurnGap), 1), "thrust holds: landing comes down from 3 km over the hills");
             var gStop = RouteExport.StopNear(earth.Pos + new V3(0, 0, 2e6), earth.Pos, 100e3, out var gWhy);
             Check(gWhy == "well" && Near(V3.Distance(gStop, earth.Pos), earth.Well + RouteExport.WellMargin, 1), "pick Earth, thrust holds: still stops just outside its well (" + gWhy + ")");
             // a base on Earth's ground: straight above it, 3 km up when the thrust holds there
@@ -517,10 +517,20 @@ internal static class Program
             var wStop2 = RouteExport.StopNear(earth.Pos + new V3(0, 0, 2e6), earth.Pos, 100e3, out _);
             Check(V3.Distance(wStop2, earth.Pos) > earth.Well, "pick Earth, too weak: stops outside the well");
             Check(DetourPlanner.HoldsAtSurface(earth, 14.8) && !DetourPlanner.HoldsAtSurface(earth, 14.6) && !DetourPlanner.HoldsAtSurface(earth, 0), "holds at the surface: 1.5 g of thrust for 1 g");
+            // a fast, strong ship to a point just past a small world (flown into Mercury, 2026-12-23): the corner leaves room for the turn
+            {
+                var me = SystemData.FindWorld("Mercury"); double w0 = me.Well, h0 = me.Hills, g0 = me.SurfaceG, f0 = me.Falloff, a0 = DetourPlanner.ShipAccel;
+                me.Well = me.Radius * 1.46; me.Hills = me.Radius * 1.1; me.SurfaceG = 3.6; me.Falloff = 7; DetourPlanner.ShipAccel = 270;
+                V3 mFrom = me.Pos + new V3(-1000e3, -2500e3, 0), mTo = me.Pos + new V3(10e3, 60e3, 0);
+                var mWp = DetourPlanner.Plan(mFrom, mTo, "X");
+                double mLow = double.MaxValue; foreach (var q in mWp) mLow = Math.Min(mLow, V3.Distance(q.Pos, me.Pos) - me.Hills);
+                Check(mWp.Count > 0 && mLow >= DetourPlanner.SurfaceGap + DetourPlanner.TurnGap - 1, "past a small world at speed: its corner is " + Km(mLow) + " over the hills");
+                me.Well = w0; me.Hills = h0; me.SurfaceG = g0; me.Falloff = f0; DetourPlanner.ShipAccel = a0;
+            }
             // an atmosphere: kept above it, whatever the thrust
             earth.Atmosphere = R * 1.3;
             double atmo = Lowest(20);
-            Check(atmo >= earth.Atmosphere + DetourPlanner.SurfaceGap - 1 && atmo < earth.Atmosphere + 6e3, "atmosphere: route stays above it (" + Km(atmo - earth.Atmosphere) + " over its top)");
+            Check(atmo >= earth.Atmosphere + DetourPlanner.SurfaceGap + DetourPlanner.TurnGap - 1 && atmo < earth.Atmosphere + DetourPlanner.TurnGap + 6e3, "atmosphere: route stays above it (" + Km(atmo - earth.Atmosphere) + " over its top)");
             DetourPlanner.ShipAccel = 20;
             var aUp = DetourPlanner.Plan(ground, farSide, "F");
             Check(aUp.Count >= 1 && Near(V3.Distance(aUp[0].Pos, earth.Pos), earth.Atmosphere + DetourPlanner.SurfaceGap, 1), "atmosphere: take-off climbs out of it first");
@@ -630,7 +640,7 @@ internal static class Program
             Check(nWhy == "world" && Near(V3.Distance(nStop, earth.Pos), DetourPlanner.Top(earth) + DetourPlanner.SurfaceGap, 1), "pick a world with no well past its hills: 3 km over them");
             var nWp = DetourPlanner.Plan(earth.Pos + new V3(-900e3, 0, 0), earth.Pos + new V3(900e3, 0, 0), "X");
             double nLow = nWp.Count == 0 ? 0 : LowestOver(earth.Pos + new V3(-900e3, 0, 0), nWp, earth.Pos + new V3(900e3, 0, 0), earth);
-            Check(nLow >= DetourPlanner.Top(earth) + DetourPlanner.SurfaceGap * 0.79 && nLow < DetourPlanner.Top(earth) + 6e3, "no well: round it 3 km over the hills (" + Km(nLow - DetourPlanner.Top(earth)) + " over them)");
+            Check(nLow >= DetourPlanner.Top(earth) + DetourPlanner.SurfaceGap * 0.79 + DetourPlanner.TurnGap && nLow < DetourPlanner.Top(earth) + DetourPlanner.TurnGap + 6e3, "no well: round it 10 km over the hills (" + Km(nLow - DetourPlanner.Top(earth)) + " over them)");
             earth.Well = 250e3;
             var ePath = RoutePath.Make("Earth", farStart, earth.Pos, V3.Zero, 20, 50e3, new List<Waypoint>(), 0, 100e3);
             Check(Near(V3.Distance(RouteExport.StopPoint(ePath, out _), earth.Pos), 252e3, 1), "the exported route to Earth stops outside the well");

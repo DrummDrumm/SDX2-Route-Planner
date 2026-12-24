@@ -29,6 +29,10 @@ namespace PbCheck
         /// <summary>Seconds the pilot holds the controls once the flip to brake starts (0 = never); when it began.</summary>
         static double HandFor, handFrom = -1;
 
+        /// <summary>A sector border: the first time the ship is within BorderAt of watch, the script is gone for LostFor
+        /// seconds (the ship coasts and nothing turns it) and starts again knowing only its place on the list.</summary>
+        static double BorderAt, LostFor, lostFrom, borderSpeed;
+
         static Nav.Wp W(Vector3D p, double arrive, string kind) { return new Nav.Wp { Pos = p, Arrive = arrive, Kind = kind, Name = kind }; }
 
         static Result Fly(List<Nav.Wp> route, Vector3D start, Vector3D startDrive, double aMax, double shipTurnRate, Vector3D g, double limit, Vector3D watch, double burnCap = 1, double brakeCap = 1, Vector3D v0 = default(Vector3D), double alpha = 0.6, double alphaRoll = 0, double alphaYaw = 0, double sizeUp = 0, double sizeLeft = 0, double observed = 0)
@@ -50,8 +54,20 @@ namespace PbCheck
             int idx = 0; double t = 0;
             var r = new Result { ClosestTo = double.MaxValue };
             Nav.Cmd cmd = new Nav.Cmd();
+            lostFrom = -1; borderSpeed = 0;
             while (t < limit)
             {
+                if (BorderAt > 0 && lostFrom < 0 && Vector3D.Distance(p, watch) < BorderAt)
+                {
+                    lostFrom = t; borderSpeed = v.Length(); w = Vector3D.Zero;
+                    double fwd = s.SizeFwd, su = s.SizeUp, sl = s.SizeLeft;
+                    s = new Nav.Settings { SizeFwd = fwd, SizeUp = su, SizeLeft = sl }; est.Reset(); cmd = new Nav.Cmd();
+                    for (int k = 0; k < LostFor * 60; k++)
+                    {
+                        p += v / 60; t += 1.0 / 60;
+                        double dc = Vector3D.Distance(p, watch); if (dc < r.ClosestTo) { r.ClosestTo = dc; r.SpeedAtClosest = v.Length(); }
+                    }
+                }
                 var phys = v.Length() > 100 ? Vector3D.Normalize(v) * 100 : v;
                 var vEst = est.Update(p, phys, t);
                 s.PhysMax = Math.Max(s.PhysMax, phys.Length());
@@ -244,6 +260,33 @@ namespace PbCheck
         static int Run()
         {
             var none = new Vector3D(1e12, 0, 0);
+
+            // a gentle bend round a world between long legs (2026-12-23: a 267 m/s2 ship was flown into Mercury). The
+            // world is at 0,0,0 with hills to 33 km; the bend is 43 km out, as the planner puts it
+            {
+                double turn = 20 * Math.PI / 180, tp, bu, bk;
+                var bend = new Vector3D(0, 43000, 0);
+                var into = new Vector3D(Math.Cos(turn / 2), Math.Sin(turn / 2), 0); var outOf = new Vector3D(Math.Cos(turn / 2), -Math.Sin(turn / 2), 0);
+                var from = bend - into * 3800e3; var stop = bend + outOf * 53e3;
+                string list = "GPS:1 through within 715 Detour:" + bend.X + ":" + bend.Y + ":" + bend.Z + ":\nGPS:2 stop within 500 End:"
+                    + stop.X.ToString("0", System.Globalization.CultureInfo.InvariantCulture) + ":" + stop.Y.ToString("0", System.Globalization.CultureInfo.InvariantCulture) + ":0:\n";
+                var l = new List<Nav.Wp>(); Nav.ReadList(list, l, out tp, out bu, out bk); Nav.Shape(l, from);
+                Check(l[0].Kind == "waypoint", "bend: a gentle bend between long legs is turned at, not cut across");
+                foreach (double acc in new[] { 20.0, 60, 267 })
+                    foreach (double lost in new[] { 0.0, 5, 15, 30 })
+                    {
+                        BorderAt = 250e3; LostFor = lost;
+                        var q = Fly(l, from, Vector3D.UnitX, acc, 0.6, Vector3D.Zero, 4000, Vector3D.Zero);
+                        Check(q.Arrived && q.ClosestTo > 36000, "bend: " + acc + " m/s2, " + lost + " s without the script at a border: " + (q.ClosestTo / 1000).ToString("0.0") + " km from the world's centre (hills to 33)");
+                    }
+                BorderAt = 0; LostFor = 0;
+                // the points of an arc close together are still one curve, and so is an arc the planner drew
+                var arc = new List<Nav.Wp>(); for (int k = 0; k <= 10; k++) arc.Add(W(new Vector3D(Math.Sin(k * 0.02), 1 - Math.Cos(k * 0.02), 0) * 1000e3, 2000, "waypoint"));
+                Nav.Shape(arc, new Vector3D(-20e3, 0, 0));
+                Check(arc[5].Kind == "curve", "bend: the points of an arc are flown as one curve");
+                var drawn = l[0]; drawn.Name = "Arc to End"; var dl = new List<Nav.Wp> { drawn, l[1] }; Nav.Shape(dl, from);
+                Check(dl[0].Kind == "curve", "bend: an older list's 'Arc to' points stay a curve");
+            }
 
             // points flown by hand, then go: where on the list the ship is
             {

@@ -37,7 +37,7 @@ public static class AutopilotPath
         }
 
         var p = new RoutePath { TargetName = NameOf(pts, last), Start = ship, Target = pts[last].Pos, Next = next, MaxAccel = fullAccel * burn, MaxSpeed = top, ExactStop = true };
-        for (int i = 0; i < last; i++) p.Waypoints.Add(new Waypoint { Name = NameOf(pts, i), Pos = pts[i].Pos, Pick = pts[i].Pos, User = true });
+        for (int i = 0; i < last; i++) p.Waypoints.Add(new Waypoint { Name = NameOf(pts, i), Pos = pts[i].Pos, Pick = pts[i].Pos, User = true, Reach = list.Clear > 0 ? list.Clear : Reach(pts[i]) });
         var from = ship; var v = vel; double eta = 0;
         for (int i = next; i <= last; i++)
         {
@@ -131,13 +131,20 @@ public static class AutopilotPath
         return phase;
     }
 
-    /// <summary>The way to the point; on a gentle curve (through points bending under 25 degrees, which the script flies as
-    /// one) to a place 15 s ahead along the route.</summary>
+    /// <summary>The way to the point; on a gentle curve (through points close together bending under 25 degrees, which the
+    /// script flies as one: its Nav.Shape) to a place 15 s ahead along the route.</summary>
     private static V3 LookAhead(RoutePath path, V3 ship, double speed)
     {
         int i = path.Next, n = path.Waypoints.Count;
         V3 P(int k) => k < n ? path.Waypoints[k].Pos : path.Target;
-        bool Bends(int k) => k < n && path.Legs[k - path.Next].EndSpeed > 0 && (P(k) - (k > 0 ? P(k - 1) : ship)).Normalized.Dot((P(k + 1) - P(k)).Normalized) > 0.906;
+        bool Bends(int k)
+        {
+            if (k >= n || path.Legs[k - path.Next].EndSpeed <= 0) return false;
+            V3 u = P(k) - (k > 0 ? P(k - 1) : ship), w = P(k + 1) - P(k);
+            double cos = u.Normalized.Dot(w.Normalized);
+            return cos > 0.906 && (Math.Min(u.Length, w.Length) * Math.Sqrt(Math.Max(0, (1 - cos) / 2)) <= path.Waypoints[k].Reach
+                || (path.Waypoints[k].Name ?? "").StartsWith("Arc to "));
+        }
         var dir = (P(i) - ship).Normalized;
         if (!Bends(i)) return dir;
         var a = i > 0 ? P(i - 1) : ship; var seg = P(i) - a; double len = seg.Length;

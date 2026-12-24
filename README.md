@@ -221,7 +221,7 @@ in the block's Custom Data yourself, typed or pasted, and run the block with the
 its own Custom Data by itself whenever it changes.
 
 - `stop` points are flown to and rested at; `through` points are passed without stopping, slowed only as far as the
-  turn needs or to the speed you gave; points that bend the path under 25 degrees are flown as one curve.
+  turn needs or to the speed you gave; points close together along an arc are flown as one curve.
 - Any movement or turn input in a seat lets go of the thrusters and gyros at once. Under 2 seconds it is a nudge: when
   you let go, the autopilot takes the ship back and flies on. Held 2 seconds, or with the dampeners switched on, it
   turns to manual and stays off, the route held (`TakeoverAfter` in its Config section changes the 2 seconds).
