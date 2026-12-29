@@ -47,7 +47,7 @@ public static class RouteApi
     /// <summary>
     /// Makes this the route in the planner: the last stop is the destination (kept in the planner; Flip and Burn's own pick is left alone), the others
     /// waypoints in order, each under its name, and brings up the Route Plan (the N list stays closed). False, with the reason in warning, if it couldn't; true with a warning when a waypoint was left out.
-    /// title is shown in the notice ("PriceScout: ore run").
+    /// title is shown in the notice ("My plugin: ore run").
     /// </summary>
     public static bool Plan(string title, Vector3D[] stops, string[] names, out string warning)
     {
