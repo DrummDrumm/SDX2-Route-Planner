@@ -129,6 +129,9 @@ public static class PlanPanel
             if (names.Count > 0) l.Add(new InfoRow("Avoids", string.Join(", ", names) + (hows.Count > 0 ? "  (" + string.Join(", ", hows) + ")" : ""), T.Detour));
         }
 
+        var rests = p.RestsAhead;
+        if (rests.Count > 0) l.Add(new InfoRow("Stops at", string.Join(", ", rests.ConvertAll(Names.Short)), T.Detour));
+
         foreach (var x in HostileZones.On(p, p.Zones)) l.Add(new InfoRow("HOSTILE", HostileZones.Say(x), T.Warn));
 
         // how it flies
@@ -140,7 +143,7 @@ public static class PlanPanel
             foreach (var t in leg.Turns) if (t.Lead > 1) { turns++; longest = Math.Max(longest, t.BurnTime); }
         }
         string fly = p.Curved && p.DetoursAhead > 0
-                ? "Parabolic: " + (turns == 1 ? "1 turn burn" : turns + " turn burns") + ", one flip" + (double.IsInfinity(corner) ? "" : ", turns up to " + Fmt.Speed(corner)) + (longest > 0 ? ", longest " + Fmt.Time(longest) : "")
+                ? "Parabolic: " + (turns == 1 ? "1 turn burn" : turns + " turn burns") + (rests.Count > 0 ? ", a flip for each stop" : ", one flip") + (double.IsInfinity(corner) ? "" : ", turns up to " + Fmt.Speed(corner)) + (longest > 0 ? ", longest " + Fmt.Time(longest) : "")
             : p.Legs.Count > 1 ? "Flip and burn: stops to turn at each point" + (bent > 0 ? ", " + bent + (bent == 1 ? " leg bent" : " legs bent") : "")
             : bent > 0 ? "Bent: one turn burn at the bend" + (double.IsInfinity(corner) ? "" : ", up to " + Fmt.Speed(corner))
             : "Straight: burn, coast, flip, brake";

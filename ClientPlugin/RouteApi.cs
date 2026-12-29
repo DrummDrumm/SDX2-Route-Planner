@@ -13,7 +13,7 @@ namespace SDX2_RoutePlanner;
 public static class RouteApi
 {
     /// <summary>Goes up when a member changes meaning; members are only ever added within a version.</summary>
-    public const int Version = 4;
+    public const int Version = 5;
 
     /// <summary>The most stops in one call (the destination and eight waypoints).</summary>
     public const int MaxStops = RouteEstimate.MaxStops;
@@ -46,7 +46,7 @@ public static class RouteApi
 
     /// <summary>
     /// Makes this the route in the planner: the last stop is the destination (kept in the planner; Flip and Burn's own pick is left alone), the others
-    /// waypoints in order, each under its name, and opens the N list with the Route Plan. False, with the reason in warning, if it couldn't; true with a warning when a waypoint was left out.
+    /// waypoints in order, each under its name, and brings up the Route Plan (the N list stays closed). False, with the reason in warning, if it couldn't; true with a warning when a waypoint was left out.
     /// title is shown in the notice ("PriceScout: ore run").
     /// </summary>
     public static bool Plan(string title, Vector3D[] stops, string[] names, out string warning)
@@ -61,7 +61,37 @@ public static class RouteApi
     }
 
     /// <summary>
-    /// As <see cref="Plan"/>, without opening the N list or the Route Plan: for a pick made on a map that is up
+    /// As <see cref="Plan"/>, for a run with something to do at every stop: the route comes to rest short of each one, and
+    /// its flight list says "stop wait go" there, so an autopilot hands back at the stop and flies on to the next when the
+    /// pilot tells it to. A place may come again later in the list (there and back). Since version 5.
+    /// </summary>
+    public static bool PlanStops(string title, Vector3D[] stops, string[] names, out string warning)
+    {
+        warning = "";
+        try
+        {
+            if (!Ready) { warning = "Route Planner has no ship to plan for."; return false; }
+            return SidePreview.PlanStops(title, stops, names, out warning, rest: true);
+        }
+        catch (Exception e) { Plugin.LogThrottled("RouteApi.PlanStops failed: " + e); warning = "Route Planner couldn't set that route."; return false; }
+    }
+
+    /// <summary>As <see cref="Estimate"/>, coming to rest at every stop (<see cref="PlanStops"/>). Since version 5.</summary>
+    public static bool EstimateStops(Vector3D[] stops, double extraMassKg, out double etaS, out double waterL, out double distanceM, out string warning)
+    {
+        etaS = waterL = distanceM = double.NaN; warning = "";
+        try
+        {
+            if (!Ready) { warning = "Route Planner has no ship to plan for."; return false; }
+            if (!SidePreview.Estimate(stops, extraMassKg, out var r, true)) { warning = r.Warning; return false; }
+            etaS = r.Eta; waterL = r.Water; distanceM = r.Distance; warning = r.Warning ?? "";
+            return true;
+        }
+        catch (Exception e) { Plugin.LogThrottled("RouteApi.EstimateStops failed: " + e); warning = "Route Planner couldn't plan that route."; return false; }
+    }
+
+    /// <summary>
+    /// As <see cref="Plan"/>, without bringing up the Route Plan: for a pick made on a map that is up
     /// (set the destination, add or move a waypoint: read <see cref="Stops"/>, change the list, set it again).
     /// The route is planned and published for the map (<see cref="RouteHandoff"/>) before this returns. With title
     /// null or empty no notice is shown (a drag sets the route every frame). Called while the map plugin's full map
@@ -80,7 +110,7 @@ public static class RouteApi
 
     /// <summary>
     /// The route's stops as they are now: the pilot's waypoints in order, then the destination, each with its name.
-    /// The detours the planner adds round worlds are not stops. False (and empty arrays) with no route. Since version 2.
+    /// The detours the planner adds round worlds are not stops, nor are stops of <see cref="PlanStops"/> already made. False (and empty arrays) with no route. Since version 2.
     /// </summary>
     public static bool Stops(out Vector3D[] stops, out string[] names)
     {

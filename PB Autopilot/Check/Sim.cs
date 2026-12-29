@@ -24,7 +24,7 @@ namespace PbCheck
         /// <summary>Game ticks between PB runs: 10 is Update10 (the script). SIM_RUN_TICKS=60 tries once a second.</summary>
         static readonly int RunTicks = int.Parse(Environment.GetEnvironmentVariable("SIM_RUN_TICKS") ?? "10");
 
-        class Result { public double Waited, WaitFrom = -1; public Vector3D EndDrive; public double CoastTime; public bool Arrived; public int Kicks, Reversals, Toggles, Flips; public double OverTime, FlipTime, MaxFace = -1, CruiseSwing, Time, FinalDist, FinalSpeed, MaxSpeed, ClosestTo, SpeedAtClosest, MaxBurn, MaxBrake, LastBurn, LastBrake, LastSpeed; public Vector3D End; }
+        class Result { public int Holds; public double HeldDist, HeldSpeed, Waited, WaitFrom = -1; public Vector3D EndDrive; public double CoastTime; public bool Arrived; public int Kicks, Reversals, Toggles, Flips; public double OverTime, FlipTime, MaxFace = -1, CruiseSwing, Time, FinalDist, FinalSpeed, MaxSpeed, ClosestTo, SpeedAtClosest, MaxBurn, MaxBrake, LastBurn, LastBrake, LastSpeed; public Vector3D End; }
 
         /// <summary>Seconds the pilot holds the controls once the flip to brake starts (0 = never); when it began.</summary>
         static double HandFor, handFrom = -1;
@@ -76,6 +76,8 @@ namespace PbCheck
                 s.Learn(cmd.W, w, t);
                 s.Clock = t;
                 cmd = Nav.Steer(p, vEst, g, drive, aMax, burnCap, brakeCap, route, idx, 50000 * 0.98, s);
+                // a "wait go" stop: handed back (the dampeners stop it), then go
+                if (cmd.Held) { r.Holds++; r.HeldDist = Math.Max(r.HeldDist, Vector3D.Distance(p, route[cmd.Idx - 1].Pos)); r.HeldSpeed = Math.Max(r.HeldSpeed, v.Length()); v = Vector3D.Zero; w = Vector3D.Zero; }
                 if (cmd.Waiting) { if (r.WaitFrom < 0) r.WaitFrom = t; r.Waited = t - r.WaitFrom; }
                 if (Environment.GetEnvironmentVariable("SIM_NO_KICK") == null) cmd.W = s.Unstick(cmd.W, w, drive, up);
                 if (s.Kicking) r.Kicks++;
@@ -423,6 +425,21 @@ namespace PbCheck
                     s2.Clock = 11;
                     var h2 = Nav.Steer(at, Vector3D.Zero, Vector3D.Zero, new Vector3D(0, 1, 0), 10, fl, 0, 49000, s2);
                     Check(h2.Idx == 1 && !h2.Waiting, "list: facing the next point, it flies on");
+                }
+                // wait go: handed back at rest at each such stop, and go flies on from it
+                {
+                    var gl = new List<Nav.Wp>(); double c1, c2, c3;
+                    Nav.ReadList("GPS:1 stop within 500 wait go One Two:300000:0:0:\nGPS:2 through wait go Mid:300000:100000:0:\nGPS:3 stop wait go face next Three:300000:200000:0:\nGPS:4 stop wait go End:0:200000:0:\n", gl, out c1, out c2, out c3);
+                    Nav.Shape(gl, Vector3D.Zero);
+                    Check(gl.Count == 4 && gl[0].Hold && gl[0].Name == "One Two" && !gl[1].Hold && gl[2].Hold && gl[2].Face == "next" && !gl[3].Hold && gl[3].Name == "End", "list: wait go is read on a stop, not on a through point or the last one");
+                    var gr = Fly(gl, Vector3D.Zero, new Vector3D(1, 0, 0), 10, 0.6, Vector3D.Zero, 9000, gl[0].Pos);
+                    Report("wait go at two stops", gr);
+                    Check(gr.Arrived && gr.Holds == 2 && gr.HeldDist < 500 && gr.HeldSpeed < 10 && gr.FinalDist < 500, "list: handed back once at each wait go stop, at rest (" + gr.Holds + " times, " + gr.HeldDist.ToString("0") + " m, " + gr.HeldSpeed.ToString("0.0") + " m/s), then flown on to the end");
+                    var by = gl[0].Pos + new Vector3D(3000, 0, 0);
+                    Check(Nav.AtHold(gl, 0, by, Vector3D.Zero) && !Nav.AtHold(gl, 0, by, new Vector3D(50, 0, 0)) && !Nav.AtHold(gl, 1, gl[1].Pos, Vector3D.Zero) && !Nav.AtHold(gl, 0, by * 1.1, Vector3D.Zero) && !Nav.AtHold(gl, 3, gl[3].Pos, Vector3D.Zero),
+                        "list: docked by hand at a wait go stop, go flies on from it");
+                    // docked 3 km past the stop, go keeps the point after it
+                    Check(Nav.Resync(gl, Vector3D.Zero, 1, by, Vector3D.Zero) == 1, "list: go from the dock flies to the point after the stop");
                 }
                 // cap: a slow leg. The through point before it is passed no faster, and the leg is flown under it
                 {

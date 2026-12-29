@@ -1944,6 +1944,51 @@ internal static class Program
         Check(((double[])ch[3]).Length / 3 > 20, "hand-off: a curved route hands its curve's points (" + ((double[])ch[3]).Length / 3 + ")");
     }
 
+    /// <summary>A run with a stop at each place (RouteApi.PlanStops): rested at, listed as stop wait go, done with once made.</summary>
+    private static void RestStops(bool curved)
+    {
+        string how = curved ? "stops (parabolic): " : "stops: ";
+        var ship = new V3(30e6, 40e6, 0); // open space, no worlds near
+        V3 a = ship + new V3(600e3, 0, 0), b = ship + new V3(600e3, 700e3, 0), end = ship + new V3(1500e3, 700e3, 0);
+        var t = new RouteTracker { Curved = curved };
+        t.Update("Home", end, true, ship, V3.Zero, 10, 50e3);
+        t.Rests["A"] = t.Rests["B"] = RouteTracker.RestTerms;
+        Check(t.AddUser("A", a, true) && t.AddUser("B", b, true) && t.AddUser("Gate", b + new V3(300e3, 200e3, 0), true) && !t.AddUser("Gate 2", b + new V3(300e3, 200e3, 0), true), how + "added in order, not twice in a row");
+        t.Update("Home", end, true, ship, V3.Zero, 10, 50e3);
+        var p = t.Path;
+        int i = p.Waypoints.FindIndex(w => w.Name == "A");
+        Check(Math.Abs(V3.Distance(p.Waypoints[i].Pos, a) - RouteExport.Offset) < 1 && string.Join(",", p.RestsAhead) == "A,B", how + "the route rests short of each place");
+        Check(p.Legs[p.LegTo("A")].EndSpeed == 0 && p.Legs[p.LegTo("B")].EndSpeed == 0 && p.LegTo("Home") == p.Legs.Count - 1 && p.Eta > 0, how + "each leg ends at rest");
+        string text = RoutePrint.GpsList(p, 1000, 1, 1, t.Rests);
+        var read = FlightList.Parse(text);
+        var qa = read.Points.Find(q => q.Name == "A"); var qb = read.Points.Find(q => q.Name == "B"); var qg = read.Points.Find(q => q.Name == "Gate");
+        Check(read.Error == null && qa != null && qa.Stop && qa.Terms == "wait go" && V3.Distance(qa.Pos, p.Waypoints[i].Pos) < 1 && qb != null && qb.Stop && qb.Terms == "wait go" && qg != null && qg.Through
+            && read.Points.FindAll(q => q.Name == "A" || q.Name == "B").Count == 2 && read.Points.IndexOf(qa) < read.Points.IndexOf(qb) && read.Points.IndexOf(qb) < read.Points.IndexOf(qg), how + "listed once each, as stop wait go at the place itself");
+        var ed = FlightList.Plan(text, text, p, t.TargetName, t.Target);
+        Check(ed.Ok && ed.Terms.Count == 2 && ed.Terms["A"] == "stop wait go" && ed.Terms["B"] == "stop wait go", how + "kept when the text is edited");
+        // straight on past the place: round it, not through it
+        var t2 = new RouteTracker { Curved = curved };
+        t2.Update("Far", ship + new V3(1400e3, 0, 0), true, ship, V3.Zero, 10, 50e3);
+        t2.Rests["A"] = "stop"; t2.AddUser("A", a, true);
+        t2.Update("Far", ship + new V3(1400e3, 0, 0), true, ship, V3.Zero, 10, 50e3);
+        double near = double.MaxValue; var from = t2.Path.Waypoints[0].Pos;
+        for (int k = 1; k <= t2.Path.Waypoints.Count; k++) { var to = k < t2.Path.Waypoints.Count ? t2.Path.Waypoints[k].Pos : t2.Target; near = Math.Min(near, V3.SegmentDistance(from, to, a, out _)); from = to; }
+        Check(near > RouteExport.Offset * 0.9, how + "leaving a stop for the far side goes round the place (" + Fmt.Dist(near) + ")");
+
+        // flown by at speed is no stop; at rest there it is made
+        t.Update("Home", end, true, p.Waypoints[i].Pos, new V3(5000, 0, 0), 10, 50e3);
+        Check(!t.Rested("A"), how + "passing by at speed doesn't count");
+        t.Update("Home", end, true, a, V3.Zero, 10, 50e3); // docked
+        Check(t.Rested("A") && !t.Rested("B") && string.Join(",", t.Path.RestsAhead) == "B", how + "docked there, the route goes on to the next");
+        t.Replan(a);
+        t.Update("Home", end, true, a, V3.Zero, 8, 50e3);
+        Check(t.UserPoints.Count == 2 && t.UserPoints[0].Name == "B" && string.Join(",", t.Path.RestsAhead) == "B", how + "planned again after loading, it doesn't go back to a stop already made");
+        var st = t.Save(); t.Clear();
+        Check(t.Rests.Count == 0, how + "gone with the route");
+        t.Load(st);
+        Check(t.Rests.Count == 2, how + "and back with it");
+    }
+
     /// <summary>RouteApi's estimate: a trip through some stops, costed like the map's own route.</summary>
     private static void Estimates()
     {
@@ -1960,6 +2005,10 @@ internal static class Program
         Check(Est(new[] { a, b }, 0, two.Water + 5e4, out var low) && low.Warning.StartsWith("Low water"), "estimate: nearly dry tanks are said (" + low.Warning + ")");
         Check(!Est(new V3[0], 0, 1e6, out var none) && none.Warning != "" && double.IsNaN(none.Eta), "estimate: no stops is refused");
         Check(!Est(new[] { a, a }, 0, 1e6, out var same) && same.Warning.Contains("same place"), "estimate: the same stop twice is refused");
+        bool passOk = RouteEstimate.Make(like, new[] { a, b }, ship, V3.Zero, 10, 50e3, 1e6, 0, 1e6, 1e6, 50, out var pass), restOk = RouteEstimate.Make(like, new[] { a, b }, ship, V3.Zero, 10, 50e3, 1e6, 0, 1e6, 1e6, 50, out var rests, true);
+        Check(passOk && restOk && rests.Eta >= pass.Eta && rests.Path.RestsAhead.Count == 1, "estimate: resting at each stop takes no less time (" + Fmt.Time(pass.Eta) + " -> " + Fmt.Time(rests.Eta) + ")");
+        Check(Est(new[] { a, b, a }, 0, 1e6, out var back) && back.Eta > two.Eta, "estimate: there and back again is a trip");
+        RestStops(false); RestStops(true);
         Check(!RouteEstimate.Make(like, new[] { a }, ship, V3.Zero, 0, 50e3, 1e6, 0, 1e6, 1e6, 50, out var dead) && dead.Warning == "No working drives.", "estimate: no drives is refused");
         var direct = RoutePath.Make("x", ship, c, V3.Zero, 10, 50e3, DetourPlanner.Plan(ship, c, "x"), 0);
         Check(Est(new[] { c }, 0, 1e6, out var round) && Math.Abs(round.Distance - direct.Distance) < 1e3 && Math.Abs(round.Eta - direct.Eta) < 1,

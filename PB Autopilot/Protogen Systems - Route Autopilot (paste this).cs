@@ -329,7 +329,11 @@ if (route.Count == 0 && !ReadRoute(Me.CustomData, true)) { Release("error", NoLi
 if (!Blocks()) { Release("error", msg, true); return; }
 var c = Controller();
 c.DampenersOverride = false; // dampeners on = the pilot taking over
-if (resync && !(flying && mode == "route")) idx = Nav.Resync(route, legStart, idx, c.CenterOfMass, c.GetShipVelocities().LinearVelocity);
+if (resync && !(flying && mode == "route"))
+{
+idx = Nav.Resync(route, legStart, idx, c.CenterOfMass, c.GetShipVelocities().LinearVelocity);
+if (Nav.AtHold(route, idx, c.CenterOfMass, c.GetShipVelocities().LinearVelocity)) idx++; // docked at it by hand
+}
 mode = "route";
 flying = true; paused = false; handStart = -1; state = "flying"; msg = Heading(route[idx]) + (resync && idx > 0 ? " (point " + (idx + 1) + ": the ones before it are done)" : ""); startedAt = time;
 velocity.Reset(); water.Reset(); waterAt = flownAt = time; lastThr = 0;
@@ -544,6 +548,7 @@ if (m != msg) { if (!msg.StartsWith("Waiting") && !msg.StartsWith("Turning to fa
 }
 else if (msg.StartsWith("Waiting at ") || msg.StartsWith("Turning to face")) msg = idx < route.Count ? Heading(route[idx]) : "";
 if (last.Arrived) { done = true; Release("arrived", "Arrived at " + target, true); return; }
+if (last.Held) { HandBack(); return; }
 bool over = last.Over > 0;
 if (over)
 {
@@ -637,6 +642,8 @@ if (flying || paused) Release("override", "", false);
 idx = keep;
 if (!Blocks()) { Release("error", msg, false); return; }
 Controller().DampenersOverride = false; // dampeners on would fight the burn (and switching them on ends it)
+var tc = Controller();
+if (Nav.AtHold(route, idx, tc.CenterOfMass, tc.GetShipVelocities().LinearVelocity)) idx++; // at that stop already
 throttling = true; state = "throttle"; startedAt = time; thrSet = -1;
 msg = "Matching the recommended burn: steer with the cues";
 velocity.Reset();
@@ -670,6 +677,7 @@ double aFull = thrust / mass;
 while (idx < route.Count - 1)
 {
 var w = route[idx];
+if (w.Hold && Vector3D.Distance(p, w.Pos) < 5000) break; // left when it hands back there
 bool near = Vector3D.Distance(p, w.Pos) < Math.Max(w.Arrive, 1000);
 bool past = idx > 0 && Vector3D.Dot(p - w.Pos, w.Pos - route[idx - 1].Pos) > 0;
 if (!near && !past) break;
@@ -684,6 +692,7 @@ var u = dist > 1 ? to / dist : Vector3D.Zero;
 double closing = Vector3D.Dot(v, u), speed = v.Length();
 last.Dist = dist; last.SpeedNow = speed;
 if (j == route.Count - 1 && speed < DampenBelow && dist < 5000) { done = true; Release("arrived", "At " + at.Name + ": dampeners on", true); return; }
+if (at.Hold && j < route.Count - 1 && speed < DampenBelow && dist < 5000) { idx = j + 1; HandBack(); return; }
 var push = drives[0].WorldMatrix.Backward; // thrusters push the grid along their Backward
 double cap = settings.MaxSpeed > 0 ? Math.Min(settings.MaxSpeed, routeMax) : routeMax;
 double share; string m;
@@ -704,6 +713,11 @@ else { share = thrustCap; m = "Burn " + (thrustCap * 100).ToString("0") + "% tow
 else { share = 0; m = "Point the drives at the marker"; }
 SetThrust(share);
 msg = m;
+}
+void HandBack()
+{
+Release("holding", "Stopped at " + route[idx - 1].Name + ": run 'go' to fly on to " + route[idx].Name, true);
+Save();
 }
 void Release(string newState, string why, bool dampeners)
 {
@@ -861,7 +875,7 @@ return Math.Min(TurnRate, Math.Min(angle * 1.5, Math.Sqrt(TurnAccel * angle)));
 }
 public static float Throttle(double t) { return (float)(Math.Floor(MathHelper.Clamp(t, 0, 1) * 100 + 1e-6) / 100); }
 public static float Rate(double w) { return (float)(Math.Round(w * 100) / 100); }
-public struct Wp { public Vector3D Pos; public double Arrive, Speed, Cap, Clear, Wait, Burn, Brake; public string Kind, Name, Face; }
+public struct Wp { public bool Hold; public Vector3D Pos; public double Arrive, Speed, Cap, Clear, Wait, Burn, Brake; public string Kind, Name, Face; }
 public const double FaceFor = 60;
 public const double FaceTol = 0.05;
 static Vector3D? FaceDir(List<Wp> route, int j)
@@ -918,7 +932,7 @@ pts[i] = w2;
 }
 var end = pts[pts.Count - 1];
 if (end.Kind != "stop") end.Arrive = Math.Min(end.Arrive, StopReach); // a through point that ends the list is a stop
-end.Kind = "target"; end.Speed = 0; end.Wait = 0;
+end.Kind = "target"; end.Speed = 0; end.Wait = 0; end.Hold = false;
 pts[pts.Count - 1] = end;
 return true;
 }
@@ -959,6 +973,7 @@ for (int n = 0; n < 6 && i + 1 < t.Length; n++)
 string word = t[i].ToLowerInvariant(), val = t[i + 1].ToLowerInvariant();
 if (word == "within" && reach == 0) { reach = Num(t[i + 1]); i += 2; }
 else if (word == "wait" && !timed && val.Length > 0 && char.IsDigit(val[0])) { timed = true; w.Wait = Math.Max(0, Math.Min(3600, Time(val))); i += 2; }
+else if (word == "wait" && !timed && val == "go") { timed = true; w.Hold = true; i += 2; }
 else if (word == "face" && w.Face == null && (val == "next" || val == "ahead" || val == "back")) { w.Face = val; i += 2; }
 else if (word == "cap" && w.Cap == 0 && t[i + 1].Length > 0 && char.IsDigit(t[i + 1][0])) { w.Cap = Math.Max(0, Num(t[i + 1])); i += 2; }
 else if ((word == "burn" && w.Burn == 0 || word == "brake" && w.Brake == 0) && val.Length > 0 && char.IsDigit(val[0]))
@@ -969,7 +984,7 @@ i += 2;
 }
 else break;
 }
-if (w.Kind != "stop") { w.Wait = 0; w.Face = null; } // only a stop waits or faces
+if (w.Kind != "stop") { w.Wait = 0; w.Hold = false; w.Face = null; } // only a stop waits or faces
 w.Arrive = Math.Max(MinReach, reach > 0 ? reach : w.Kind == "stop" ? StopReach : ThroughReach);
 w.Name = string.Join(" ", t, i, t.Length - i);
 if (w.Name == "") w.Name = "Point";
@@ -1036,6 +1051,10 @@ if (off < best - 1) { best = off; to = j; }
 }
 return to;
 }
+public static bool AtHold(List<Wp> route, int idx, Vector3D p, Vector3D v)
+{
+return idx < route.Count - 1 && route[idx].Hold && v.Length() < 5 && Vector3D.Distance(p, route[idx].Pos) < Math.Max(5000, route[idx].Arrive);
+}
 static bool Along(Vector3D v, Vector3D a, Vector3D b) { return Vector3D.Dot(v, b - a) > 0.8 * v.Length() * Vector3D.Distance(a, b); }
 public struct Cmd
 {
@@ -1045,6 +1064,7 @@ public int Idx;         // waypoint being flown to
 public bool Arrived;
 public double Dist, Remaining, SpeedNow, Eta;
 public bool Waiting;    // held at a stop: waiting out its time, or turning to face
+public bool Held;       // at rest at a "wait go" stop: hand back (Idx is the point after it)
 public double Quiet;    // coasting with nothing to do: seconds until the flip, a bend or the next point is due (0 = busy)
 public double Over;     // braking above the route's brake cap to make the stop: the share in use (0 = within the cap)
 }
@@ -1081,12 +1101,12 @@ if (w.Kind == "stop")
 if (s.HoldIdx != cmd.Idx)
 {
 if (!(dw < w.Arrive && cmd.SpeedNow < Math.Max(1, s.ArriveSpeed))) break;
-if (w.Wait <= 0 && w.Face == null) { cmd.Idx++; continue; }
+if (w.Wait <= 0 && w.Face == null) { cmd.Idx++; if (w.Hold) { cmd.Held = true; return cmd; } continue; }
 s.HoldIdx = cmd.Idx; s.HoldSince = s.Clock;
 }
 double held = s.Clock - s.HoldSince;
 bool set = Hold(ref cmd, v, drive, aFull, FaceDir(route, cmd.Idx), s);
-if (held >= w.Wait && (set || held >= w.Wait + FaceFor)) { s.HoldIdx = -1; cmd.Waiting = false; cmd.Idx++; continue; }
+if (held >= w.Wait && (set || held >= w.Wait + FaceFor)) { s.HoldIdx = -1; cmd.Waiting = false; cmd.Idx++; if (w.Hold) { cmd.Held = true; cmd.Throttle = 0; cmd.W = Vector3D.Zero; return cmd; } continue; }
 cmd.Dist = dw; cmd.Remaining = dw;
 for (int i = cmd.Idx; i < route.Count - 1; i++) cmd.Remaining += Vector3D.Distance(route[i].Pos, route[i + 1].Pos);
 cmd.Quiet = set ? Math.Max(0, Math.Min(w.Wait - held, 5)) : 0;

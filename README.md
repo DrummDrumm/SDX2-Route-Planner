@@ -98,15 +98,17 @@ only). A map uses it for picks made on the map:
 
 | Member | What it does |
 |---|---|
-| `Version` (3), `Ready` | The API's version; whether there is a ship to plan for |
-| `Plan(title, stops, names, out warning)` | Sets the route (last stop = destination, the others waypoints) and opens the N list with the Route Plan |
-| `Set(title, stops, names, out warning)` | The same without opening the N list. Called while the map plugin's full map is in front, the Route Plan comes up on that map |
+| `Version` (5), `Ready` | The API's version; whether there is a ship to plan for |
+| `Plan(title, stops, names, out warning)` | Sets the route (last stop = destination, the others waypoints) and brings up the Route Plan; the N list stays closed |
+| `PlanStops(title, stops, names, out warning)` | As `Plan`, for a run with something to do at every stop: the route rests short of each one, listed as `stop wait go`, so the autopilot hands back there and `go` flies on. A place may come again later in the list |
+| `Set(title, stops, names, out warning)` | The same without bringing up the Route Plan. Called while the map plugin's full map is in front, the Route Plan comes up on that map |
 | `Stops(out stops, out names)` | The route's waypoints and destination as they are now |
 | `Clear()` | Clears the planner's route |
 | `NextWaypointName()` | The name for the next unnamed waypoint ("Waypoint n") |
 | `RemoveDetour(at, out warning)`, `RestoreDetours(out warning)` | Go straight past the world whose detour point is nearest; plan round them all again |
 | `Bend(legPoint, to, out warning)`, `Straighten(bendPoint, out warning)` | Curve the leg whose flip or bend point is nearest through a point; make it straight again |
 | `Estimate(stops, extraMassKg, out etaS, out waterL, out distanceM, out warning)` | Figures for a trip, changing nothing |
+| `EstimateStops(...)` | As `Estimate`, coming to rest at every stop |
 | `Ship(out massKg, out accel, out waterL, out waterCapL, out waterRate)` | The ship as the planner reads it |
 
 `stops` is a `Vector3D[]`, `names` a `string[]`. None of these touches a block, Flip and Burn's own pick, or the
@@ -196,6 +198,7 @@ GPS:2 stop within 500 Dock  Alpha:10652.5:-808717.9:6439033.3:
 | `burn N` / `brake N` | On a point: the share of thrust, %, for speeding up / slowing down on the leg to it, in place of the route's |
 | `clear N` | A setting line: the most a turn may cut inside a through point, metres. Left out: the point's reach |
 | `wait N` | On a stop: stay there N seconds once at rest (`2m` works too), then fly on |
+| `wait go` | On a stop: the autopilot hands the ship back there, dampeners on, so you can dock. Run it with `go` to fly on to the next point |
 | `face next` / `ahead` / `back` | On a stop: turn the nose toward the next point, the way it was travelling, or back the way it came, before flying on or handing back |
 
 The planner does not come up with `cap`, `clear`, `wait` or `face` itself: add them in the EDIT TEXT window (it keeps
@@ -223,6 +226,9 @@ its own Custom Data by itself whenever it changes.
 
 - `stop` points are flown to and rested at; `through` points are passed without stopping, slowed only as far as the
   turn needs or to the speed you gave; points close together along an arc are flown as one curve.
+- At a `stop wait go` point it hands the ship back (state `holding`). Dock, trade, undock, then `go` flies on to the next
+  point, stop by stop to the end. If you fly the last bit and dock there yourself, `go` counts that stop as made. It only
+  flies the ship, so undock before `go`.
 - Any movement or turn input in a seat lets go of the thrusters and gyros at once. Under 2 seconds it is a nudge: when
   you let go, the autopilot takes the ship back and flies on. Held 2 seconds, or with the dampeners switched on, it
   turns to manual and stays off, the route held (`TakeoverAfter` in its Config section changes the 2 seconds).

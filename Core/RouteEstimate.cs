@@ -26,10 +26,10 @@ public static class RouteEstimate
     /// Plans ship → stops[0] → ... → the last stop. like = the map's own tracker (its detour settings, obstacles and
     /// limits are copied); accel = the ship's acceleration at full thrust now, massKg its mass (0 = unknown: the extra
     /// mass is then ignored), extraMassKg = cargo it would carry; water in litres, rate = the drives' use at full thrust
-    /// (L/s; 0 = unknown). False (with why in Warning) when it can't be planned.
+    /// (L/s; 0 = unknown); rest = the ship comes to rest at every stop. False (with why in Warning) when it can't be planned.
     /// </summary>
     public static bool Make(RouteTracker like, IList<V3> stops, V3 ship, V3 velocity, double accel, double maxSpeed,
-        double massKg, double extraMassKg, double water, double waterCap, double rate, out Result r)
+        double massKg, double extraMassKg, double water, double waterCap, double rate, out Result r, bool rest = false)
     {
         r = new Result { Eta = double.NaN, Distance = double.NaN, Water = double.NaN, Warning = "" };
         if (stops == null || stops.Count == 0) { r.Warning = "No stops."; return false; }
@@ -44,9 +44,13 @@ public static class RouteEstimate
             Obstacles = like.Obstacles, Zones = like.Zones, AvoidZones = like.AvoidZones, AccelScale = like.AccelScale, BrakeScale = like.BrakeScale, SpeedCap = like.SpeedCap, Curved = like.Curved,
         };
         int n = stops.Count;
+        for (int i = 1; i < n; i++) if (V3.Distance(stops[i - 1], stops[i]) < 100) { r.Warning = "Stop " + i + " is at the same place as the next one."; return false; }
         t.Update("Stop " + n, stops[n - 1], true, ship, velocity, accel, maxSpeed);
         for (int i = 0; i < n - 1; i++)
-            if (!t.AddUser("Stop " + (i + 1), stops[i])) { r.Warning = "Stop " + (i + 1) + " is at the same place as another stop."; return false; }
+        {
+            if (rest) t.Rests["Stop " + (i + 1)] = RouteTracker.RestTerms;
+            if (!t.AddUser("Stop " + (i + 1), stops[i], true)) { r.Warning = "Stop " + (i + 1) + " is at the same place as another stop."; return false; }
+        }
         t.Update("Stop " + n, stops[n - 1], true, ship, velocity, accel, maxSpeed);
         var p = t.Path;
         if (p == null || double.IsNaN(p.Eta) || double.IsInfinity(p.Eta)) { r.Warning = "No route found."; return false; }

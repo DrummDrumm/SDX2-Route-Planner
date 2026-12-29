@@ -444,6 +444,7 @@ internal static class SidePreview
     private static Dictionary<string, string> TermsWithLegs()
     {
         var all = new Dictionary<string, string>(pointTerms);
+        foreach (var kv in Tracker.Rests) all[kv.Key] = kv.Value;
         foreach (var kv in Tracker.LegLimits)
         {
             string t = kv.Value.Terms();
@@ -502,7 +503,7 @@ internal static class SidePreview
                 // the destination stays as it is (a pick in Flip and Burn's list stays that pick): only your waypoints change
                 Tracker.UserPoints.Clear();
                 for (int i = 0; i < n - 1; i++)
-                    if (!Tracker.AddUser(e.Stops[i].Name, e.Stops[i].Pos)) warning += " " + e.Stops[i].Name + " was left out (it's at the same place as another stop).";
+                    if (!Tracker.AddUser(e.Stops[i].Name, e.Stops[i].Pos, true)) warning += " " + e.Stops[i].Name + " was left out (it's at the same place as another stop).";
                 Tracker.Replan(Snap.ShipPos);
             }
             else
@@ -514,7 +515,9 @@ internal static class SidePreview
             }
             said.Add(n == 1 ? "1 stop" : n + " stops");
         }
-        bool termsWere = pointTerms.Count > 0 || !double.IsNaN(clearTerm);
+        var restsWere = new Dictionary<string, string>(Tracker.Rests);
+        Tracker.Rests.Clear();
+        bool termsWere = pointTerms.Count > 0 || restsWere.Count > 0 || !double.IsNaN(clearTerm);
         pointTerms.Clear();
         // cap, burn and brake on a point's line are that leg's own limits (planned with, and set in the route panel)
         var legsWere = new Dictionary<string, LegLimit>(Tracker.LegLimits);
@@ -523,13 +526,18 @@ internal static class SidePreview
         {
             var leg = LegLimit.Take(kv.Value, out string rest);
             if (leg != null) Tracker.LegLimits[kv.Key] = leg;
-            if (rest.Length > 0) pointTerms[kv.Key] = rest;
+            if (rest == "stop" || rest.StartsWith("stop ")) Tracker.Rests[kv.Key] = rest;
+            else if (rest.Length > 0) pointTerms[kv.Key] = rest;
         }
+        // a waypoint that is now a stop, or no longer one, is planned as such
+        bool restsSame = restsWere.Count == Tracker.Rests.Count;
+        foreach (var kv in restsWere) restsSame &= Tracker.Rests.ContainsKey(kv.Key);
+        if (Snap.HasShip && (!restsSame || !same && Tracker.Rests.Count > 0)) Tracker.Replan(Snap.ShipPos);
         bool legsSame = legsWere.Count == Tracker.LegLimits.Count;
         foreach (var kv in legsWere) legsSame &= Tracker.LegLimits.TryGetValue(kv.Key, out var now) && now.SameAs(kv.Value);
         if (!legsSame) said.Add(Tracker.LegLimits.Count == 0 ? "legs back to the route's limits" : Tracker.LegLimits.Count == 1 ? "1 leg with its own limits" : Tracker.LegLimits.Count + " legs with their own limits");
         clearTerm = e.Clear;
-        if (pointTerms.Count > 0 || !double.IsNaN(clearTerm) || termsWere) said.Add("terms");
+        if (pointTerms.Count > 0 || Tracker.Rests.Count > 0 || !double.IsNaN(clearTerm) || termsWere) said.Add("terms");
         nextRoute = 0;
         PublishNow();
         Plugin.SaveSettings();
@@ -672,7 +680,7 @@ internal static class SidePreview
     }
 
     /// <summary>RouteApi.Estimate: a trip through these stops with the Route Plan's limits; the map's route is left alone.</summary>
-    public static bool Estimate(VRageMath.Vector3D[] stops, double extraMassKg, out RouteEstimate.Result r)
+    public static bool Estimate(VRageMath.Vector3D[] stops, double extraMassKg, out RouteEstimate.Result r, bool rest = false)
     {
         var pts = new List<V3>();
         if (stops != null) foreach (var s in stops) pts.Add(new V3(s.X, s.Y, s.Z));
@@ -681,31 +689,49 @@ internal static class SidePreview
             Avoid = Tracker.Avoid, AvoidFields = Tracker.AvoidFields, AvoidSectors = Tracker.AvoidSectors, Clearance = Tracker.Clearance, ArriveRadius = Tracker.ArriveRadius, Obstacles = Tracker.Obstacles, Zones = Tracker.Zones, AvoidZones = Tracker.AvoidZones,
             AccelScale = Limits.ThrustFraction(), BrakeScale = Limits.BrakeFraction(), SpeedCap = Limits.MaxSpeed, Curved = Limits.Parabolic,
         };
-        return RouteEstimate.Make(like, pts, Snap.ShipPos, Snap.ShipVel, Snap.MaxAccel, Snap.MaxSpeed, ShipMass(), extraMassKg, Snap.Water, Snap.WaterCap, Snap.WaterRate, out r);
+        return RouteEstimate.Make(like, pts, Snap.ShipPos, Snap.ShipVel, Snap.MaxAccel, Snap.MaxSpeed, ShipMass(), extraMassKg, Snap.Water, Snap.WaterCap, Snap.WaterRate, out r, rest);
     }
 
     /// <summary>RouteApi.Plan / Set: the last stop becomes the destination, the others waypoints in order; with
-    /// <paramref name="open"/> the N list opens with the Route Plan.</summary>
-    public static bool PlanStops(string title, VRageMath.Vector3D[] stops, string[] names, out string warning, bool open = true)
+    /// <paramref name="open"/> the Route Plan comes up (without the N list). <paramref name="rest"/>: the ship rests at each stop
+    /// (<see cref="RouteApi.PlanStops"/>).</summary>
+    public static bool PlanStops(string title, VRageMath.Vector3D[] stops, string[] names, out string warning, bool open = true, bool rest = false)
     {
         warning = "";
         int n = stops?.Length ?? 0;
         if (n == 0) { warning = "No stops."; return false; }
         if (n > RouteEstimate.MaxStops) { warning = RouteEstimate.MaxStops + " stops at most."; return false; }
-        string Name(int i) { string s = names != null && i < names.Length ? (names[i] ?? "").Trim() : ""; return s.Length > 0 ? s : "Stop " + (i + 1); }
+        // each stop under its own name: the route keeps what belongs to a stop by name, and a run can come back to a place
+        // (the destination keeps the plain name)
+        var own = new string[n];
+        for (int i = n - 1; i >= 0; i--)
+        {
+            string s = names != null && i < names.Length ? (names[i] ?? "").Trim() : "";
+            if (s.Length == 0) s = "Stop " + (i + 1);
+            own[i] = s;
+            for (int k = 2; Array.IndexOf(own, own[i], i + 1) >= 0; k++) own[i] = s + " (" + k + ")";
+        }
+        string Name(int i) => own[i];
+        // stops the route already has stay stops when a map sets it again with a point moved
+        var rests = rest || open ? new Dictionary<string, string>() : new Dictionary<string, string>(Tracker.Rests);
+        if (rest) for (int i = 0; i < n - 1; i++) rests[own[i]] = RouteTracker.RestTerms;
         var end = new V3(stops[n - 1].X, stops[n - 1].Y, stops[n - 1].Z);
         adding = false;
         SetOwn(Name(n - 1), end, false);
         if (Tracker.TargetName != Name(n - 1)) { warning = "The planner didn't take the destination."; return false; }
         // (the same place picked again keeps the old route's waypoints: the route is these stops and no others)
         if (Tracker.UserPoints.Count > 0) { Tracker.UserPoints.Clear(); Tracker.Replan(Snap.ShipPos); }
+        Tracker.Rests.Clear();
+        for (int i = 0; i < n - 1; i++) if (rests.TryGetValue(own[i], out var terms)) Tracker.Rests[own[i]] = terms;
+        if (rest) { pointTerms.Clear(); clearTerm = double.NaN; }
         for (int i = 0; i < n - 1; i++)
-            if (!Tracker.AddUser(Name(i), new V3(stops[i].X, stops[i].Y, stops[i].Z)))
+            if (i == n - 2 && VRageMath.Vector3D.Distance(stops[i], stops[n - 1]) < 100 || !Tracker.AddUser(Name(i), new V3(stops[i].X, stops[i].Y, stops[i].Z), true))
                 warning += (warning.Length > 0 ? " " : "") + Name(i) + " was left out (it's at the same place as another stop).";
         Tracker.Update(Name(n - 1), end, Snap.HasShip, Snap.ShipPos, Snap.ShipVel, Snap.MaxAccel, Snap.MaxSpeed);
         nextRoute = 0;
-        if (open) PlanKey();
-        else FullMapPanel.Picked(Name(n - 1)); // set from the full map: the Route Plan comes up on it
+        // the Route Plan by itself: the N list has nothing to pick for a route that is already set
+        if (open) { panelDismissed = false; OpenRoutePanel(); }
+        FullMapPanel.Picked(Name(n - 1)); // set from the full map: the Route Plan comes up on it
         PublishNow();
         if (!open && string.IsNullOrWhiteSpace(title)) return true; // set from a map (a drag sets it every frame): no notice
         Notify((string.IsNullOrWhiteSpace(title) ? "Route" : title.Trim()) + ": " + n + (n == 1 ? " stop" : " stops") + " to " + Name(n - 1) + ".");
@@ -718,11 +744,12 @@ internal static class SidePreview
     {
         stops = new VRageMath.Vector3D[0]; names = new string[0];
         if (Tracker.TargetName == null) return false;
-        int n = Tracker.UserPoints.Count + 1;
+        var points = Tracker.UserPoints.FindAll(u => !Tracker.Rested(u.Name));
+        int n = points.Count + 1;
         stops = new VRageMath.Vector3D[n]; names = new string[n];
         for (int i = 0; i < n - 1; i++)
         {
-            var u = Tracker.UserPoints[i];
+            var u = points[i];
             stops[i] = new VRageMath.Vector3D(u.Pos.X, u.Pos.Y, u.Pos.Z); names[i] = u.Name;
         }
         var t = Tracker.Target;
@@ -922,12 +949,17 @@ internal static class SidePreview
         // ship flies from its velocity now onto the curve, then the curve (nothing to correct: drawn as planned)
         if (p.Legs.Exists(l => l.Curved))
         {
-            Trajectory.Join(Snap.ShipPos, Snap.ShipVel, p.Legs.Find(l => l.Curved), p.MaxAccel, p.MaxSpeed, Snap.Prediction, Snap.PredictionPhases);
-            Snap.PredictionArrives = true;
-            return;
+            var leg = p.Curved ? p.First : p.Legs.Find(l => l.Curved);
+            if (leg.Curved)
+            {
+                Trajectory.Join(Snap.ShipPos, Snap.ShipVel, leg, p.MaxAccel, p.MaxSpeed, Snap.Prediction, Snap.PredictionPhases);
+                Snap.PredictionArrives = true;
+                return;
+            }
         }
         ahead.Clear();
-        ahead.AddRange(p.Ahead());
+        // (a parabolic route with a stop first: as far as that stop)
+        if (p.Curved && p.Legs.Count > 1) ahead.Add(p.First.Target); else ahead.AddRange(p.Ahead());
         Snap.PredictionArrives = Trajectory.Predict(Snap.ShipPos, Snap.ShipVel, ahead, p.MaxAccel, p.MaxSpeed, Tracker.ArriveRadius, Snap.Prediction, p.Eta, phases: Snap.PredictionPhases, stops: true);
     }
 

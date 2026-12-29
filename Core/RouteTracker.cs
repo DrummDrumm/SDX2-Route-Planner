@@ -52,6 +52,19 @@ public sealed class RouteTracker
     /// flight list), by the name of the point the leg ends at.</summary>
     public readonly Dictionary<string, LegLimit> LegLimits = new Dictionary<string, LegLimit>();
 
+    /// <summary>Your waypoints the ship comes to rest at, by name, with the terms on their line ("stop", "stop wait go",
+    /// "stop wait 60 face next"). The route stops short of them as it does of the destination.</summary>
+    public readonly Dictionary<string, string> Rests = new Dictionary<string, string>();
+    /// <summary>What a stop's line says when the autopilot hands back there and flies on when told to.</summary>
+    public const string RestTerms = "stop wait go";
+
+    /// <summary>Your waypoint by this name is a stop already made (its place in the route is behind the ship).</summary>
+    public bool Rested(string name)
+    {
+        for (int i = 0; i < Next && i < Waypoints.Count; i++) if (Waypoints[i].Rest && Waypoints[i].Name == name) return true;
+        return false;
+    }
+
     /// <summary>
     /// The limits a leg is planned with: its own where it has them (thrust as a share of <paramref name="accel"/>, the
     /// drives' whole acceleration; its own top speed may be above the route's <paramref name="cap"/>, but never above
@@ -113,7 +126,7 @@ public sealed class RouteTracker
     {
         lastSel = null;
         if (TargetName == null && Waypoints.Count == 0 && UserPoints.Count == 0) { Path = null; return; }
-        TargetName = null; Waypoints.Clear(); UserPoints.Clear(); Bends.Clear(); LegLimits.Clear(); Skipped.Clear(); Next = 0; Path = null; Revision++;
+        TargetName = null; Waypoints.Clear(); UserPoints.Clear(); Bends.Clear(); LegLimits.Clear(); Rests.Clear(); Skipped.Clear(); Next = 0; Path = null; Revision++;
     }
 
     /// <summary>
@@ -136,6 +149,7 @@ public sealed class RouteTracker
         internal readonly List<(string Name, V3 Pos)> UserPoints = new List<(string, V3)>();
         internal readonly Dictionary<string, V3> Bends = new Dictionary<string, V3>();
         internal readonly Dictionary<string, LegLimit> LegLimits = new Dictionary<string, LegLimit>();
+        internal readonly Dictionary<string, string> Rests = new Dictionary<string, string>();
         internal readonly HashSet<string> Skipped = new HashSet<string>();
     }
 
@@ -145,6 +159,7 @@ public sealed class RouteTracker
         st.Waypoints.AddRange(Waypoints); st.UserPoints.AddRange(UserPoints);
         foreach (var kv in Bends) st.Bends[kv.Key] = kv.Value;
         foreach (var kv in LegLimits) st.LegLimits[kv.Key] = kv.Value.Clone();
+        foreach (var kv in Rests) st.Rests[kv.Key] = kv.Value;
         st.Skipped.UnionWith(Skipped);
         return st;
     }
@@ -158,6 +173,7 @@ public sealed class RouteTracker
         UserPoints.Clear(); UserPoints.AddRange(st.UserPoints);
         Bends.Clear(); foreach (var kv in st.Bends) Bends[kv.Key] = kv.Value;
         LegLimits.Clear(); foreach (var kv in st.LegLimits) LegLimits[kv.Key] = kv.Value.Clone();
+        Rests.Clear(); foreach (var kv in st.Rests) Rests[kv.Key] = kv.Value;
         Skipped.Clear(); Skipped.UnionWith(st.Skipped);
         Next = Math.Min(st.Next, Waypoints.Count);
         if (TargetName == null) Path = null;
@@ -173,10 +189,11 @@ public sealed class RouteTracker
     }
 
     /// <summary>Adds one of your own waypoints before the destination and plans the route again.</summary>
-    public bool AddUser(string name, V3 pos)
+    /// <param name="again">A list of stops may come back to a place (there and back): only the stop just before it can't be the same place.</param>
+    public bool AddUser(string name, V3 pos, bool again = false)
     {
-        if (TargetName == null || UserPoints.Count >= 8 || V3.Distance(pos, Target) < 100) return false;
-        foreach (var u in UserPoints) if (V3.Distance(u.Pos, pos) < 100) return false;
+        if (TargetName == null || UserPoints.Count >= 8 || !again && V3.Distance(pos, Target) < 100) return false;
+        for (int i = again ? Math.Max(0, UserPoints.Count - 1) : 0; i < UserPoints.Count; i++) if (V3.Distance(UserPoints[i].Pos, pos) < 100) return false;
         UserPoints.Add((name, pos));
         if (hasShip) Replan(lastShip);
         return true;
@@ -250,19 +267,28 @@ public sealed class RouteTracker
     public void Replan(V3 ship)
     {
         if (TargetName == null) return;
+        // stops already made are done with: planned again on the way (cargo taken on changes how the ship lifts), the
+        // route goes on from here and not back to them
+        UserPoints.RemoveAll(u => Rested(u.Name));
         Waypoints.Clear();
         planFrom = ship;
         var from = ship; var obstacles = KeepOutOf();
+        V3? left = null; // the place itself of the stop the leg starts at
         foreach (var u in UserPoints)
         {
             var det = Avoid ? DetourPlanner.Plan(from, u.Pos, u.Name, Clearance, obstacles, Skipped, AvoidFields, AvoidSectors) : new List<Waypoint>();
+            AddRound(from, left, det, u.Pos);
             Waypoints.AddRange(det);
             var last = det.Count > 0 ? det[det.Count - 1].Pos : from;
-            var stop = RouteExport.StopNear(last, u.Pos, Clearance, out _);
-            Waypoints.Add(new Waypoint { Name = u.Name, Pos = stop, Pick = u.Pos, User = true });
+            bool rest = Rests.ContainsKey(u.Name);
+            var stop = RouteExport.StopNear(last, u.Pos, Clearance, out _, rest ? RouteExport.Offset : -1);
+            Waypoints.Add(new Waypoint { Name = u.Name, Pos = stop, Pick = u.Pos, User = true, Rest = rest });
             from = stop;
+            left = rest ? u.Pos : (V3?)null;
         }
-        if (Avoid) Waypoints.AddRange(DetourPlanner.Plan(from, Target, TargetName, Clearance, obstacles, Skipped, AvoidFields, AvoidSectors));
+        var end = Avoid ? DetourPlanner.Plan(from, Target, TargetName, Clearance, obstacles, Skipped, AvoidFields, AvoidSectors) : new List<Waypoint>();
+        AddRound(from, left, end, Target);
+        Waypoints.AddRange(end);
         // number the detours across the whole route
         int total = 0, k = 0;
         foreach (var w in Waypoints) if (!w.User) total++;
@@ -273,6 +299,23 @@ public sealed class RouteTracker
         }
         Next = 0;
         Revision++;
+    }
+
+    /// <summary>
+    /// Leaving a stop: the ship rests short of the place, so a next leg on the far side would run through what is there (a
+    /// station the planner may not know). Such a leg first goes to a point off to the side. (On a world the detours do it.)
+    /// </summary>
+    private void AddRound(V3 from, V3? place, List<Waypoint> det, V3 end)
+    {
+        if (!Avoid || !place.HasValue) return;
+        var at = place.Value; var to = det.Count > 0 ? det[0].Pos : end;
+        double off = V3.Distance(from, at);
+        if (off < 100 || V3.SegmentDistance(from, to, at, out _) > off * 0.9 || V3.Distance(to, at) < RouteExport.StationAvoid * 2) return;
+        if (RouteExport.WorldUnder(at, Clearance) != null) return;
+        var way = (to - at).Normalized; var rel = from - at;
+        var side = rel - way * rel.Dot(way);
+        if (side.Length < 1) side = way.Cross(Math.Abs(way.Y) < 0.9 ? new V3(0, 1, 0) : new V3(1, 0, 0));
+        det.Insert(0, new Waypoint { Name = "Detour", Pos = at + side.Normalized * RouteExport.StationAvoid });
     }
 
     /// <summary>
@@ -298,7 +341,7 @@ public sealed class RouteTracker
             else
             {
                 TargetName = selectedName; Target = selectedPos;
-                UserPoints.Clear(); Bends.Clear(); LegLimits.Clear(); Skipped.Clear();
+                UserPoints.Clear(); Bends.Clear(); LegLimits.Clear(); Rests.Clear(); Skipped.Clear();
                 Replan(ship);
             }
         }
@@ -308,7 +351,8 @@ public sealed class RouteTracker
         // plan it again from where the ship is, so the first leg and the cues start here and not at the old place
         if (FollowShip && Next == 0 && velocity.Length < RestSpeed && V3.Distance(ship, planFrom) > RestMove) Replan(ship);
 
-        while (Next < Waypoints.Count && (V3.Distance(ship, Waypoints[Next].Pos) < ReachOf(Next) || Curved && GoneBy(Next, ship, velocity))) Next++;
+        while (Next < Waypoints.Count && (Waypoints[Next].Rest ? RestedAt(Next, ship, velocity)
+            : V3.Distance(ship, Waypoints[Next].Pos) < ReachOf(Next) || Curved && GoneBy(Next, ship, velocity))) Next++;
         double cap = SpeedCap > 0 && (maxSpeed <= 0 || SpeedCap < maxSpeed) ? SpeedCap : maxSpeed;
         Path = RoutePath.Make(TargetName, ship, Target, velocity, accel * AccelScale, cap, Waypoints, Next, Clearance, accel * BrakeScale, Curved, Bends,
             LegCapsFor(accel, AccelScale, BrakeScale, cap, maxSpeed));
@@ -328,6 +372,10 @@ public sealed class RouteTracker
         p.Zones = Zones;
         return p;
     }
+
+    /// <summary>A stop is made once the ship is there and slow, not when it comes within reach at speed.</summary>
+    private bool RestedAt(int i, V3 ship, V3 velocity) => velocity.Length < 100
+        && (V3.Distance(ship, Waypoints[i].Pos) < Math.Max(ReachOf(i), 500) || V3.Distance(ship, Waypoints[i].Pick) < 2000);
 
     /// <summary>
     /// The distance within which waypoint i counts as reached: <see cref="ArriveRadius"/>, but at most a quarter of the

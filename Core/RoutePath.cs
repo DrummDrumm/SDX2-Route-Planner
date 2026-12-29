@@ -16,6 +16,8 @@ public struct Waypoint
     public V3 Pick;
     /// <summary>On an autopilot's flight list: how far inside the point its turn may cut (m; 0 elsewhere).</summary>
     public double Reach;
+    /// <summary>One of your own waypoints the ship comes to rest at ("stop" on its line): the leg to it ends there, the next starts from rest.</summary>
+    public bool Rest;
 }
 
 /// <summary>
@@ -688,6 +690,8 @@ public sealed class RoutePath
     /// <summary>Your own waypoints still ahead.</summary>
     public int UserAhead { get { int n = 0; for (int i = Next; i < Waypoints.Count; i++) if (Waypoints[i].User) n++; return n; } }
     public bool HasDetours => Waypoints.Count > 0;
+    /// <summary>Names of the waypoints ahead the ship comes to rest at.</summary>
+    public List<string> RestsAhead { get { var l = new List<string>(); for (int i = Next; i < Waypoints.Count; i++) if (Waypoints[i].Rest) l.Add(Waypoints[i].Name); return l; } }
 
     public static RoutePath Make(string name, V3 start, V3 target, V3 velocity, double maxAccel, double maxSpeed,
         IList<Waypoint> waypoints, int next, double clearance = RoutePlan.DefaultClearance, double brakeAccel = 0,
@@ -703,20 +707,31 @@ public sealed class RoutePath
         var v = velocity;
         if (curved)
         {
+            // one curved leg to each point the ship rests at, and one to the destination
             var through = new List<V3>();
-            for (int i = p.Next; i < p.Waypoints.Count; i++) through.Add(p.Waypoints[i].Pos);
             var caps = new List<LegCaps>();
-            for (int i = p.Next; i < p.Waypoints.Count; i++) caps.Add(Caps(p.Waypoints[i].Name));
-            caps.Add(Caps(name));
-            if (BendAhead(bends, name, from, target, out var bend))
+            void Leg(string end, V3 to)
             {
-                var chain = new List<V3> { from }; chain.AddRange(through); chain.Add(target);
-                int at = RouteClick.InsertIndex(chain, bend);
-                through.Insert(at, bend);
-                caps.Insert(at, caps[at]); // a bend splits the leg it's on: both halves keep that leg's limits
+                caps.Add(Caps(end));
+                if (BendAhead(bends, end, from, to, out var bend))
+                {
+                    var chain = new List<V3> { from }; chain.AddRange(through); chain.Add(to);
+                    int at = RouteClick.InsertIndex(chain, bend);
+                    through.Insert(at, bend);
+                    caps.Insert(at, caps[at]); // a bend splits the leg it's on: both halves keep that leg's limits
+                }
+                p.Legs.Add(RoutePlan.Make(end, from, to, v, maxAccel, maxSpeed, clearance, brakeAccel, through, 0, caps));
+                through = new List<V3>(); caps = new List<LegCaps>();
+                from = to; v = V3.Zero;
+            }
+            for (int i = p.Next; i < p.Waypoints.Count; i++)
+            {
+                if (p.Waypoints[i].Rest) { Leg(p.Waypoints[i].Name, p.Waypoints[i].Pos); continue; }
+                through.Add(p.Waypoints[i].Pos);
+                caps.Add(Caps(p.Waypoints[i].Name));
             }
             p.Curved = true;
-            p.Legs.Add(RoutePlan.Make(name, from, target, v, maxAccel, maxSpeed, clearance, brakeAccel, through, 0, caps));
+            Leg(name, target);
         }
         else
         {
@@ -729,7 +744,7 @@ public sealed class RoutePath
                 var cn = Caps(i + 1 < p.Waypoints.Count ? p.Waypoints[i + 1].Name : name);
                 // slow only enough to turn onto the next leg there (within the point's reach radius), on the lower
                 // thrust and top speed of the two legs
-                double turn = RouteCurve.TurnSpeed(bent ? b : from, to, after, Math.Min(c.Accel, cn.Accel), RouteExport.ArriveFor(from, to, after), Math.Min(c.Top, cn.Top));
+                double turn = p.Waypoints[i].Rest ? 0 : RouteCurve.TurnSpeed(bent ? b : from, to, after, Math.Min(c.Accel, cn.Accel), RouteExport.ArriveFor(from, to, after), Math.Min(c.Top, cn.Top));
                 var leg = RoutePlan.Make(p.Waypoints[i].Name, from, to, v, c.Accel, c.Top, clearance, c.Brake, bent ? new[] { b } : null, turn);
                 p.Legs.Add(leg);
                 from = to;

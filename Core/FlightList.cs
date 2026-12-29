@@ -103,10 +103,11 @@ public static class FlightList
     private static bool Num(string s, out double v) =>
         double.TryParse((s ?? "").Trim(), NumberStyles.Float, Inv, out v) && !double.IsNaN(v) && !double.IsInfinity(v);
 
-    /// <summary>A wait: seconds, or a number with s, m or h ("90", "2m").</summary>
+    /// <summary>A wait: seconds, or a number with s, m or h ("90", "2m"); "go": until the pilot runs the script with go.</summary>
     private static bool Time(string s)
     {
         s = (s ?? "").Trim().ToLowerInvariant();
+        if (s == "go") return true;
         if (s.Length > 1 && (s.EndsWith("s") || s.EndsWith("m") || s.EndsWith("h"))) s = s.Substring(0, s.Length - 1);
         return Num(s, out double v) && v >= 0;
     }

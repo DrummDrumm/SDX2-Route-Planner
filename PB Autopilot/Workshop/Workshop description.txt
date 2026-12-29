@@ -30,7 +30,7 @@ GPS:3 stop within 500 wait 60 face next Dock:x:y:z:
 [list]
 [*][b]top[/b] top speed for the route, m/s. [b]burn[/b] / [b]brake[/b] the share of the drives' thrust for speeding up / slowing down, %.
 [*]One GPS line per point, flown top to bottom. The name starts with [b]stop[/b] (come to rest there) or [b]through[/b] (pass it while turning for the next point; [b]through 1850[/b] = no faster than 1850 m/s there). The last point is always a stop.
-[*]Per point: [b]within 2000[/b] how close counts as reached; [b]cap 800[/b] no faster than 800 m/s on the leg to it; [b]burn 40[/b] / [b]brake 60[/b] thrust shares for that leg; [b]wait 60[/b] stay 60 s on a stop; [b]face next / ahead / back[/b] turn the nose on a stop.
+[*]Per point: [b]within 2000[/b] how close counts as reached; [b]cap 800[/b] no faster than 800 m/s on the leg to it; [b]burn 40[/b] / [b]brake 60[/b] thrust shares for that leg; [b]wait go[/b] on a stop hands the ship back there so you can dock, and [b]go[/b] flies on to the next point; [b]wait 60[/b] stay 60 s on a stop; [b]face next / ahead / back[/b] turn the nose on a stop.
 [*]Lines starting with # are notes. Changing the list while flying starts the new list from its first point.
 [/list]
 The script doesn't know where worlds, asteroids or other ships are: the points you give it are the route.

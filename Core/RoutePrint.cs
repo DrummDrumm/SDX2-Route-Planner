@@ -68,10 +68,10 @@ public static class RoutePrint
             if (w.Kind == "curve")
             {
                 if (!keep[i]) continue;
-                double corner = p.Legs[Math.Min(leg, p.Legs.Count - 1)].CornerSpeed;
+                double corner = (p.Curved ? p.Final : p.Legs[Math.Min(leg, p.Legs.Count - 1)]).CornerSpeed;
                 if (!double.IsInfinity(corner)) speed = corner;
             }
-            else if (w.Kind != "target" && leg < p.Legs.Count - 1)
+            else if (!p.Curved && w.Kind != "target" && leg < p.Legs.Count - 1)
             {
                 var l = p.Legs[leg++];
                 speed = l.ExitSpeed > 1 ? l.ExitSpeed : l.EndSpeed;

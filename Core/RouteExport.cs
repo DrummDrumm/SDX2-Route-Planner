@@ -211,8 +211,20 @@ public static class RouteExport
         sb.Append("brake=").Append(Math.Round(Math.Max(0.01, Math.Min(1, brake > 0 ? brake : thrust)), 3).ToString("0.###", Inv)).Append('\n');
         sb.Append("clearance=").Append(N(p.Clearance)).Append('\n');
         sb.Append("eta=").Append(double.IsNaN(p.Eta) ? "0" : N(Math.Round(p.Eta))).Append('\n');
-        if (p.Legs.Count == 1 && p.Final.Curved)
-            Turns(p.Final, p.Next, p.Waypoints.Count); // parabolic: one turn burn at each point
+        if (p.Legs.Count == 1 && p.Final.Curved || p.Curved && p.Legs.Count > 1)
+        {
+            // parabolic: one turn burn at each point; a point the ship rests at ends a leg and is written where it is
+            int first = p.Next, at = 0;
+            for (int i = p.Next; i < p.Waypoints.Count; i++)
+            {
+                if (!p.Waypoints[i].Rest) continue;
+                if (p.Legs[at].Curved) Turns(p.Legs[at], first, i);
+                cur = i;
+                Wp(sb, p.Waypoints[i].Pos, TargetArrive, "waypoint", p.Waypoints[i].Name);
+                first = i + 1; at++;
+            }
+            if (p.Final.Curved) Turns(p.Final, first, p.Waypoints.Count);
+        }
         else
             for (int i = p.Next; i < p.Waypoints.Count; i++)
             {
@@ -221,10 +233,10 @@ public static class RouteExport
                 var next = i + 1 < p.Waypoints.Count ? p.Waypoints[i + 1].Pos : stop;
                 int leg = i - p.Next;
                 if (leg < p.Legs.Count && p.Legs[leg].Curved) Turns(p.Legs[leg], 0, 0); // the bend you dragged
-                Wp(sb, p.Waypoints[i].Pos, ArriveFor(prev, p.Waypoints[i].Pos, next), p.Waypoints[i].User ? "waypoint" : "detour", p.Waypoints[i].Name);
+                Wp(sb, p.Waypoints[i].Pos, p.Waypoints[i].Rest ? TargetArrive : ArriveFor(prev, p.Waypoints[i].Pos, next), p.Waypoints[i].User ? "waypoint" : "detour", p.Waypoints[i].Name);
             }
         cur = p.Waypoints.Count;
-        if (p.Legs.Count > 1 && p.Final.Curved) Turns(p.Final, 0, 0);
+        if (!p.Curved && p.Legs.Count > 1 && p.Final.Curved) Turns(p.Final, 0, 0);
         if (why == "station")
         {
             var last = p.Waypoints.Count > 0 ? p.Waypoints[p.Waypoints.Count - 1].Pos : p.Start;
