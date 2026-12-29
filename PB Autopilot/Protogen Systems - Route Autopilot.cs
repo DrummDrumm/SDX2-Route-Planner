@@ -123,7 +123,12 @@
 //                  drives back to no override). Turning the ship yourself doesn't.
 //    With DriveGroup set (see the settings), only the drives in that block group are used, by this and by the
 //    autopilot.
-//  - Arguments: manual (or stop) | go [n] (fly the flight list in Custom Data from where the ship is on it, or from point n) | prograde | retrograde | brake | approach [m] | match [m] | throttle
+//  - Hotbar wipe: takes the flight list out of Custom Data (its notes and the turn log too) and forgets the route and
+//    where the ship was when the list was loaded, so whoever takes the ship can't read where you were going or came
+//    from. Works at any time. On a route it hands the ship back as  manual  does: at speed the ship keeps drifting, so
+//    brake yourself. The Config section and other scripts' sections stay. It doesn't look in other blocks.
+//    WipeOnArrival=1 does the same by itself when the last point of the list is reached.
+//  - Arguments: manual (or stop) | go [n] (fly the flight list in Custom Data from where the ship is on it, or from point n) | prograde | retrograde | brake | approach [m] | match [m] | throttle | wipe
 //  - Optional settings: the Config section in Custom Data (see TAGS), keys below (defaults shown):
 //      TurnRate=3        the most it asks the gyros for, rad/s. It turns as fast as the ship is seen to; lower caps it
 //      BrakeMargin=0.8   share of max acceleration planned for stops, bends and corners (the rest is a reserve)
@@ -138,6 +143,15 @@
 //      LowWater=1        0 = off. On a route, when the tanks are down to about what stopping from the ship's speed
 //                        burns (learned from what the drives use as they burn), it brakes to rest there and then,
 //                        rather than fly on and run dry at speed
+//      WipeOnArrival=0   1 = when the autopilot (or throttle) finishes the list at its last point, wipe it as  wipe  does.
+//                        Not at the stops on the way, nor when you fly the last leg by hand: run  wipe  then
+//      WipeOnDamage=0    a percentage, as 25: wipe the list by itself when that share of this grid's blocks with a
+//                        terminal page (and at least 3) is destroyed, broken or torn off, against how the ship was
+//                        when the list was loaded. 1 = 25%. Armor isn't counted. Like  wipe , it hands the ship back.
+//                        It can't work once this block itself is broken or without power. Grinding counts as damage
+//      WipeOnDrivesLost=0  1 = wipe the list by itself when every fusion drive (sdx_drive*) this grid had when the list
+//                        was loaded is destroyed, broken or torn off. Drives switched off, out of water or without
+//                        power don't count, nor does losing only some. The same limits as WipeOnDamage
 //      TurnLog=0         1 = on, for a test flight. While flying, a line every 3 s in the Log section of Custom Data (the last
 //                        100 kept): clock time, mode, point, speed, which way the drives face against the travel
 //                        (+1 along it, -1 braking), the turn rate asked for, what the gyros are set to, the ship's real
@@ -233,7 +247,13 @@ readonly Nav.WaterMeter water = new Nav.WaterMeter();
 double waterAt, flownAt; float lastThr;
 readonly Nav.Settings settings = new Nav.Settings();
 string target = "", lastCd, state = "idle", msg = "", lastStatus, listSig = "";
-bool wasOver, lowWater = true;
+bool wasOver, lowWater = true, wipeOnArrival;
+double wipeOnDamage; // share of the blocks lost that wipes the list, % (0 = off)
+// WipeOnDamage: the grid's working blocks when the list was loaded, the next one to look at, those found lost this round
+readonly List<IMyTerminalBlock> hull = new List<IMyTerminalBlock>();
+int hullAt, hullLost;
+bool wipeOnDrives, hullListed; // WipeOnDrivesLost; the lists below and above are made for this flight list
+readonly List<IMyThrust> mains = new List<IMyThrust>();
 int idx, runs;
 // where on the list the ship is while the pilot flies it (Watch, Nav.ByHand, Nav.Resync): where it was when the list
 // was loaded (or last flown to its end), the last look, the nearest it came to point nearIdx
@@ -330,6 +350,7 @@ public void Main(string arg, UpdateType source)
     else if (arg.Length > 0 && throttling) Release("override", "Throttle off", false); // any other command takes over from it
     if (arg == "throttle") { } // done above
     else if (arg == "manual") { if (flying || paused) Release("override", paused ? "Manual control confirmed" : "Manual control from the hotbar", false); }
+    else if (arg == "wipe") Wipe("Wiped");
     else if (arg == "stop" || arg == "off") Release("stopped", "Stopped by command", false);
     else if (arg == "go" || arg == "engage" || arg.StartsWith("go "))
     {
@@ -373,6 +394,7 @@ public void Main(string arg, UpdateType source)
 
     if (flying) Fly();
     else if (throttling) Throttle();
+    Damage();
     // status about every 1.7 s in flight, whatever the run rate (a long coast runs at Update100)
     if (time - statusAt >= 1.6 || lastStatus == null) { statusAt = time; WriteStatus(); }
     // the terminal readout. The game clears a PB's text on every run that doesn't echo, so the same text is echoed on
@@ -395,7 +417,7 @@ string Readout()
          + (flying && mode == "match" ? "\nRange " + Nav.Km(last.Dist) + "  speed against it " + Nav.Speed(last.SpeedNow) : "")
          + (flying && mode != "route" && mode != "approach" && mode != "match" ? "\n" + Nav.Speed(last.SpeedNow) : "")
          + (thrustCap < 0.995 || brakeCap < 0.995 ? "\nThrust cap " + (thrustCap * 100).ToString("0") + "% burn, " + (brakeCap * 100).ToString("0") + "% brake" : "")
-         + "\n\nRun: manual | go | prograde | retrograde | brake | approach | match\nLast run " + Runtime.LastRunTimeMs.ToString("0.000") + " ms");
+         + "\n\nRun: manual | go | prograde | retrograde | brake | approach | match | wipe\nLast run " + Runtime.LastRunTimeMs.ToString("0.000") + " ms");
 }
 
 // ------------------------------------------------------------------ the flight list (typed or pasted by the pilot)
@@ -439,7 +461,7 @@ bool ReadRoute(string cd, bool reset)
     target = pts[pts.Count - 1].Name; routeMax = top > 0 ? top : 50000;
     thrustCap = burn > 0 ? Math.Min(1, Math.Max(0.01, burn / 100)) : 1;
     brakeCap = brake > 0 ? Math.Min(1, Math.Max(0.01, brake / 100)) : thrustCap;
-    if (reset) { idx = 0; nearIdx = -1; done = false; legStart = Me.CubeGrid.WorldVolume.Center; }
+    if (reset) { hullListed = false; idx = 0; nearIdx = -1; done = false; legStart = Me.CubeGrid.WorldVolume.Center; }
     idx = Math.Min(idx, route.Count - 1);
     return true;
 }
@@ -447,7 +469,7 @@ bool ReadRoute(string cd, bool reset)
 void ReadSettings(string cd)
 {
     bool inside = false;
-    logOn = false; // TurnLog=1 only while the line is there
+    logOn = wipeOnArrival = wipeOnDrives = false; wipeOnDamage = 0; // on only while their lines are there
     foreach (var raw in cd.Split('\n'))
     {
         var line = raw.Trim();
@@ -465,6 +487,9 @@ void ReadSettings(string cd)
         else if (k == "BurnLead") settings.BurnLead = Math.Max(0, Math.Min(v, 30));
         else if (k == "TurnLog") logOn = v != 0;
         else if (k == "LowWater") lowWater = v != 0;
+        else if (k == "WipeOnArrival") wipeOnArrival = v != 0;
+        else if (k == "WipeOnDrivesLost") wipeOnDrives = v != 0;
+        else if (k == "WipeOnDamage") wipeOnDamage = v <= 0 ? 0 : v == 1 ? 25 : Math.Max(5, Math.Min(95, v));
     }
 }
 
@@ -783,7 +808,7 @@ void Fly()
             if (m != msg) { if (!msg.StartsWith("Waiting") && !msg.StartsWith("Turning to face")) Log("holding at " + route[idx].Name, true); msg = m; }
         }
         else if (msg.StartsWith("Waiting at ") || msg.StartsWith("Turning to face")) msg = idx < route.Count ? Heading(route[idx]) : "";
-        if (last.Arrived) { done = true; Release("arrived", "Arrived at " + target, true); return; }
+        if (last.Arrived) { done = true; Release("arrived", "Arrived at " + target, true); if (wipeOnArrival) Wipe("Arrived and wiped"); return; }
         if (last.Held) { HandBack(); return; }
         // braking above the cap to make the stop: say so while it lasts (and when even all of it won't do)
         bool over = last.Over > 0;
@@ -968,7 +993,7 @@ void Throttle()
     var u = dist > 1 ? to / dist : Vector3D.Zero;
     double closing = Vector3D.Dot(v, u), speed = v.Length();
     last.Dist = dist; last.SpeedNow = speed;
-    if (j == route.Count - 1 && speed < DampenBelow && dist < 5000) { done = true; Release("arrived", "At " + at.Name + ": dampeners on", true); return; }
+    if (j == route.Count - 1 && speed < DampenBelow && dist < 5000) { done = true; Release("arrived", "At " + at.Name + ": dampeners on", true); if (wipeOnArrival) Wipe("Arrived and wiped"); return; }
     if (at.Hold && j < route.Count - 1 && speed < DampenBelow && dist < 5000) { idx = j + 1; HandBack(); return; }
     var push = drives[0].WorldMatrix.Backward; // thrusters push the grid along their Backward
     double cap = settings.MaxSpeed > 0 ? Math.Min(settings.MaxSpeed, routeMax) : routeMax;
@@ -992,6 +1017,73 @@ void Throttle()
     else { share = 0; m = "Point the drives at the marker"; }
     SetThrust(share);
     msg = m;
+}
+
+/// <summary>wipe, WipeOnArrival, WipeOnDamage and WipeOnDrivesLost: nothing on the block says where the ship was going or came from any more. The list
+/// and the turn log leave Custom Data, the route is forgotten, and Storage is written again without the start place.
+/// On a route the pilot has the ship (dampeners as they were); a hotbar turn, approach or match carries on.</summary>
+void Wipe(string what)
+{
+    bool had = flying && mode == "route" || paused;
+    if (had) Release("override", "", false);
+    if (!flying && state != "arrived") state = "idle";
+    route.Clear(); turnLog.Clear(); hullListed = false;
+    listSig = target = ""; idx = 0; nearIdx = -1; near = double.MaxValue; handAt = -1; done = false;
+    legStart = handPos = Vector3D.Zero; thrustCap = brakeCap = 1; routeMax = 50000;
+    var was = Me.CustomData ?? "";
+    var cd = Wiped(was, ListHeader, LogHeader);
+    if (cd != was) Me.CustomData = cd; // (lastCd stays: Main reads the settings again if they were new too)
+    Save();
+    lastStatus = null; // the status written again
+    msg = what + ": the flight list and where the ship came from are gone" + (had ? ". You have the ship" : "")
+        + (cd.IndexOf("GPS:", StringComparison.OrdinalIgnoreCase) >= 0 ? ". GPS lines are left in another section of Custom Data" : "");
+}
+
+/// <summary>WipeOnDamage and WipeOnDrivesLost: a few blocks looked at each run (no grid scan: the blocks are listed once per flight list).
+/// Docked ships and subgrids aren't counted, so undocking isn't damage.</summary>
+void Damage()
+{
+    if (wipeOnDamage <= 0 && !wipeOnDrives || route.Count == 0) { hullListed = false; return; }
+    var grid = Me.CubeGrid;
+    if (!hullListed)
+    {
+        GridTerminalSystem.GetBlocksOfType(hull, b => b.CubeGrid == grid && b.IsFunctional);
+        mains.Clear();
+        foreach (var b in hull) { var t = b as IMyThrust; if (t != null && t.BlockDefinition.SubtypeId.StartsWith("sdx_drive")) mains.Add(t); }
+        hullAt = hullLost = 0; hullListed = true;
+        return;
+    }
+    if (wipeOnDrives && mains.Count > 0)
+    {
+        bool left = false;
+        foreach (var t in mains) if (!Lost(t, grid)) { left = true; break; }
+        if (!left) { Wipe("Main drives lost, wiped"); return; }
+    }
+    if (wipeOnDamage <= 0 || hull.Count == 0) return;
+    int need = Math.Max(3, (int)Math.Ceiling(hull.Count * wipeOnDamage / 100));
+    for (int n = Runtime.UpdateFrequency == UpdateFrequency.Update10 ? 20 : 100; n > 0; n--)
+    {
+        var b = hull[hullAt];
+        if (Lost(b, grid) && ++hullLost >= need) { Wipe("Heavy damage, wiped"); return; }
+        if (++hullAt >= hull.Count) { hullAt = hullLost = 0; return; }
+    }
+}
+
+// destroyed, broken or torn off (not: switched off, without water or power)
+static bool Lost(IMyTerminalBlock b, IMyCubeGrid grid) { return b.Closed || !b.IsFunctional || b.CubeGrid != grid; }
+
+// Custom Data without the flight list, its notes and the turn log: the list's tag and note stay, ready for the next
+// one, and the other sections keep every line
+public static string Wiped(string cd, string list, string log) // public: the sim checks call it
+{
+    var keep = new List<string>(); bool ours = true; // the top, above any tag, is the list's
+    foreach (var line in cd.Replace("\r\n", "\n").Split('\n'))
+    {
+        var t = line.Trim();
+        if (t.StartsWith("[") && t.EndsWith("]")) ours = t == list || t == log || t.EndsWith(ListEnd) || t == "[Flight List]";
+        if (!ours) keep.Add(line);
+    }
+    return Arrange(string.Join("\n", keep), list);
 }
 
 /// <summary>At a "wait go" stop, idx already at the point after it: the pilot has the ship, and go flies on.</summary>

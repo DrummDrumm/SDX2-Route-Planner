@@ -823,6 +823,7 @@ namespace PbCheck
                 var full = new Nav.WaterMeter(); full.Low(0, 0, 20); full.Burnt(1, 4); full.Low(0, 2000, 20); full.Burnt(1, 4);
                 Check(!full.Low(0, 5000, 20), "low water: tanks that never drop (creative, or none read) never brake it");
             }
+            WipeSim.Run(Check); // the whole script on stand-in blocks: wipe and WipeOnArrival
             Console.WriteLine(string.Format("{0}/{1} sim checks passed", checks - fails, checks));
             return fails == 0 ? 0 : 1;
         }

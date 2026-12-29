@@ -75,7 +75,12 @@ readonly Nav.WaterMeter water = new Nav.WaterMeter();
 double waterAt, flownAt; float lastThr;
 readonly Nav.Settings settings = new Nav.Settings();
 string target = "", lastCd, state = "idle", msg = "", lastStatus, listSig = "";
-bool wasOver, lowWater = true;
+bool wasOver, lowWater = true, wipeOnArrival;
+double wipeOnDamage; // share of the blocks lost that wipes the list, % (0 = off)
+readonly List<IMyTerminalBlock> hull = new List<IMyTerminalBlock>();
+int hullAt, hullLost;
+bool wipeOnDrives, hullListed; // WipeOnDrivesLost; the lists below and above are made for this flight list
+readonly List<IMyThrust> mains = new List<IMyThrust>();
 int idx, runs;
 Vector3D legStart, handPos; double handAt = -1, near = double.MaxValue; int nearIdx = -1;
 bool done; // the list was flown to its end: the next go flies it again from its first point
@@ -156,6 +161,7 @@ if (arg == "throttle") { if (throttling) Release("override", "Throttle off", fal
 else if (arg.Length > 0 && throttling) Release("override", "Throttle off", false); // any other command takes over from it
 if (arg == "throttle") { } // done above
 else if (arg == "manual") { if (flying || paused) Release("override", paused ? "Manual control confirmed" : "Manual control from the hotbar", false); }
+else if (arg == "wipe") Wipe("Wiped");
 else if (arg == "stop" || arg == "off") Release("stopped", "Stopped by command", false);
 else if (arg == "go" || arg == "engage" || arg.StartsWith("go "))
 {
@@ -195,6 +201,7 @@ if (cut != null) { Me.CustomData = cut; lastCd = cut; }
 }
 if (flying) Fly();
 else if (throttling) Throttle();
+Damage();
 if (time - statusAt >= 1.6 || lastStatus == null) { statusAt = time; WriteStatus(); }
 if (arg != "" || time - echoAt >= 2 || state != echoState || msg != echoMsg)
 {
@@ -212,7 +219,7 @@ return ("Protogen Systems - Route Autopilot\n" + state.ToUpperInvariant() + ((mo
 + (flying && mode == "match" ? "\nRange " + Nav.Km(last.Dist) + "  speed against it " + Nav.Speed(last.SpeedNow) : "")
 + (flying && mode != "route" && mode != "approach" && mode != "match" ? "\n" + Nav.Speed(last.SpeedNow) : "")
 + (thrustCap < 0.995 || brakeCap < 0.995 ? "\nThrust cap " + (thrustCap * 100).ToString("0") + "% burn, " + (brakeCap * 100).ToString("0") + "% brake" : "")
-+ "\n\nRun: manual | go | prograde | retrograde | brake | approach | match\nLast run " + Runtime.LastRunTimeMs.ToString("0.000") + " ms");
++ "\n\nRun: manual | go | prograde | retrograde | brake | approach | match | wipe\nLast run " + Runtime.LastRunTimeMs.ToString("0.000") + " ms");
 }
 void Orders(string cd)
 {
@@ -249,14 +256,14 @@ route.Clear(); route.AddRange(pts);
 target = pts[pts.Count - 1].Name; routeMax = top > 0 ? top : 50000;
 thrustCap = burn > 0 ? Math.Min(1, Math.Max(0.01, burn / 100)) : 1;
 brakeCap = brake > 0 ? Math.Min(1, Math.Max(0.01, brake / 100)) : thrustCap;
-if (reset) { idx = 0; nearIdx = -1; done = false; legStart = Me.CubeGrid.WorldVolume.Center; }
+if (reset) { hullListed = false; idx = 0; nearIdx = -1; done = false; legStart = Me.CubeGrid.WorldVolume.Center; }
 idx = Math.Min(idx, route.Count - 1);
 return true;
 }
 void ReadSettings(string cd)
 {
 bool inside = false;
-logOn = false; // TurnLog=1 only while the line is there
+logOn = wipeOnArrival = wipeOnDrives = false; wipeOnDamage = 0; // on only while their lines are there
 foreach (var raw in cd.Split('\n'))
 {
 var line = raw.Trim();
@@ -274,6 +281,9 @@ else if (k == "TakeoverAfter") settings.Reserve = takeoverAfter = Math.Max(0, Ma
 else if (k == "BurnLead") settings.BurnLead = Math.Max(0, Math.Min(v, 30));
 else if (k == "TurnLog") logOn = v != 0;
 else if (k == "LowWater") lowWater = v != 0;
+else if (k == "WipeOnArrival") wipeOnArrival = v != 0;
+else if (k == "WipeOnDrivesLost") wipeOnDrives = v != 0;
+else if (k == "WipeOnDamage") wipeOnDamage = v <= 0 ? 0 : v == 1 ? 25 : Math.Max(5, Math.Min(95, v));
 }
 }
 bool Blocks()
@@ -547,7 +557,7 @@ string m = left > 0 ? "Waiting at " + route[idx].Name + ": " + Math.Ceiling(left
 if (m != msg) { if (!msg.StartsWith("Waiting") && !msg.StartsWith("Turning to face")) Log("holding at " + route[idx].Name, true); msg = m; }
 }
 else if (msg.StartsWith("Waiting at ") || msg.StartsWith("Turning to face")) msg = idx < route.Count ? Heading(route[idx]) : "";
-if (last.Arrived) { done = true; Release("arrived", "Arrived at " + target, true); return; }
+if (last.Arrived) { done = true; Release("arrived", "Arrived at " + target, true); if (wipeOnArrival) Wipe("Arrived and wiped"); return; }
 if (last.Held) { HandBack(); return; }
 bool over = last.Over > 0;
 if (over)
@@ -691,7 +701,7 @@ var to = at.Pos - p; double dist = to.Length();
 var u = dist > 1 ? to / dist : Vector3D.Zero;
 double closing = Vector3D.Dot(v, u), speed = v.Length();
 last.Dist = dist; last.SpeedNow = speed;
-if (j == route.Count - 1 && speed < DampenBelow && dist < 5000) { done = true; Release("arrived", "At " + at.Name + ": dampeners on", true); return; }
+if (j == route.Count - 1 && speed < DampenBelow && dist < 5000) { done = true; Release("arrived", "At " + at.Name + ": dampeners on", true); if (wipeOnArrival) Wipe("Arrived and wiped"); return; }
 if (at.Hold && j < route.Count - 1 && speed < DampenBelow && dist < 5000) { idx = j + 1; HandBack(); return; }
 var push = drives[0].WorldMatrix.Backward; // thrusters push the grid along their Backward
 double cap = settings.MaxSpeed > 0 ? Math.Min(settings.MaxSpeed, routeMax) : routeMax;
@@ -713,6 +723,61 @@ else { share = thrustCap; m = "Burn " + (thrustCap * 100).ToString("0") + "% tow
 else { share = 0; m = "Point the drives at the marker"; }
 SetThrust(share);
 msg = m;
+}
+void Wipe(string what)
+{
+bool had = flying && mode == "route" || paused;
+if (had) Release("override", "", false);
+if (!flying && state != "arrived") state = "idle";
+route.Clear(); turnLog.Clear(); hullListed = false;
+listSig = target = ""; idx = 0; nearIdx = -1; near = double.MaxValue; handAt = -1; done = false;
+legStart = handPos = Vector3D.Zero; thrustCap = brakeCap = 1; routeMax = 50000;
+var was = Me.CustomData ?? "";
+var cd = Wiped(was, ListHeader, LogHeader);
+if (cd != was) Me.CustomData = cd; // (lastCd stays: Main reads the settings again if they were new too)
+Save();
+lastStatus = null; // the status written again
+msg = what + ": the flight list and where the ship came from are gone" + (had ? ". You have the ship" : "")
++ (cd.IndexOf("GPS:", StringComparison.OrdinalIgnoreCase) >= 0 ? ". GPS lines are left in another section of Custom Data" : "");
+}
+void Damage()
+{
+if (wipeOnDamage <= 0 && !wipeOnDrives || route.Count == 0) { hullListed = false; return; }
+var grid = Me.CubeGrid;
+if (!hullListed)
+{
+GridTerminalSystem.GetBlocksOfType(hull, b => b.CubeGrid == grid && b.IsFunctional);
+mains.Clear();
+foreach (var b in hull) { var t = b as IMyThrust; if (t != null && t.BlockDefinition.SubtypeId.StartsWith("sdx_drive")) mains.Add(t); }
+hullAt = hullLost = 0; hullListed = true;
+return;
+}
+if (wipeOnDrives && mains.Count > 0)
+{
+bool left = false;
+foreach (var t in mains) if (!Lost(t, grid)) { left = true; break; }
+if (!left) { Wipe("Main drives lost, wiped"); return; }
+}
+if (wipeOnDamage <= 0 || hull.Count == 0) return;
+int need = Math.Max(3, (int)Math.Ceiling(hull.Count * wipeOnDamage / 100));
+for (int n = Runtime.UpdateFrequency == UpdateFrequency.Update10 ? 20 : 100; n > 0; n--)
+{
+var b = hull[hullAt];
+if (Lost(b, grid) && ++hullLost >= need) { Wipe("Heavy damage, wiped"); return; }
+if (++hullAt >= hull.Count) { hullAt = hullLost = 0; return; }
+}
+}
+static bool Lost(IMyTerminalBlock b, IMyCubeGrid grid) { return b.Closed || !b.IsFunctional || b.CubeGrid != grid; }
+public static string Wiped(string cd, string list, string log) // public: the sim checks call it
+{
+var keep = new List<string>(); bool ours = true; // the top, above any tag, is the list's
+foreach (var line in cd.Replace("\r\n", "\n").Split('\n'))
+{
+var t = line.Trim();
+if (t.StartsWith("[") && t.EndsWith("]")) ours = t == list || t == log || t.EndsWith(ListEnd) || t == "[Flight List]";
+if (!ours) keep.Add(line);
+}
+return Arrange(string.Join("\n", keep), list);
 }
 void HandBack()
 {

@@ -49,6 +49,7 @@ The script doesn't know where worlds, asteroids or other ships are: the points y
 [*][b]approach [m][/b]: with a ship locked in WeaponCore, fly to 500 m (or [m]) from it, matched to its drift, and stop. Meant for a disabled ship; it doesn't steer round anything.
 [*][b]match [m][/b]: match the locked ship's speed and direction and keep the range (never under 3.5 km), until you end it.
 [*][b]throttle[/b]: you steer, it sets the drives' thrust to what the flight list's burn and flip call for.
+[*][b]wipe[/b]: takes the flight list out of Custom Data and forgets the route and where you loaded it, so whoever takes the ship can't read it. During a route you get the ship back as it is: at speed, brake yourself.
 [/list]
 
 [h2]Settings[/h2]
@@ -61,8 +62,12 @@ FlipBuffer=10     seconds added to the flip time, so it brakes a little sooner
 DriveGroup=       block group of fusion drives to use (empty: all facing the main way)
 TakeoverAfter=2   seconds of input before it turns to manual
 LowWater=1        brakes to rest when the tanks are down to what stopping burns
+WipeOnArrival=0   1 = wipe by itself when the autopilot reaches the list's last point
+WipeOnDamage=0    25 = wipe by itself when 25% of the ship's terminal blocks are lost (armor isn't counted)
+WipeOnDrivesLost=0  1 = wipe by itself when every main drive is destroyed or broken (switched off or dry doesn't count)
 TurnLog=0         1 = log the turns in Custom Data for a test flight
 [/code]
+Wiping can't work once the programmable block itself is broken or without power.
 
 [h2]On the server[/h2]
 [list]

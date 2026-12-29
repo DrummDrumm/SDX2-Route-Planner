@@ -244,6 +244,20 @@ its own Custom Data by itself whenever it changes.
 - The sections of its Custom Data are tagged with the block's own name: a block named `Nav` uses `[Nav Flight List]`,
   `[Nav Config]` and `[Nav Log]`. Rename the block and the script renames its tags to match. A list at the very
   top, above any tag, is read too.
+- Anyone who can open the block can read the list in it. `wipe` (a hotbar slot) takes the list, its notes and the turn
+  log out of Custom Data and forgets the route and the place where the list was loaded, which the script otherwise keeps
+  in its storage. Settings and other scripts' sections stay. During a route it hands the ship back as it is, so at speed
+  you have to brake yourself. Three settings in the Config section, all off by default, do it for you:
+  - `WipeOnArrival=1`: when the autopilot (or `throttle`) reaches the list's last point. Not at stops on the way, nor
+    when you fly the last leg by hand.
+  - `WipeOnDamage=25`: when 25 % of the blocks with a terminal page on the block's own grid (and at least 3) are
+    destroyed, broken or torn off, against how the ship was when the list was loaded. Armor isn't counted, and grinding
+    blocks down counts as damage. Any figure from 5 to 95; 1 means 25.
+  - `WipeOnDrivesLost=1`: when every fusion drive the block's own grid had when the list was loaded is destroyed, broken
+    or torn off. Drives that are switched off, out of water or without power don't count, nor does losing only some.
+
+  None of this works once the programmable block itself is broken, off or without power, and it can't reach your GPS
+  list, other blocks or other scripts.
 - The turn log is off by default. `TurnLog=1` in the Config section turns it on for a test flight. While it's on, the
   script rewrites Custom Data every 3 s, and each write sends all of it (about 20 KB with a full log) to every player
   near the ship. With it off, the script takes any log left in Custom Data out.
