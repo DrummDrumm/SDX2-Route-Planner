@@ -129,6 +129,8 @@ public static class PlanPanel
             if (names.Count > 0) l.Add(new InfoRow("Avoids", string.Join(", ", names) + (hows.Count > 0 ? "  (" + string.Join(", ", hows) + ")" : ""), T.Detour));
         }
 
+        foreach (var x in HostileZones.On(p, p.Zones)) l.Add(new InfoRow("HOSTILE", HostileZones.Say(x), T.Warn));
+
         // how it flies
         int bent = 0, turns = 0; double corner = double.PositiveInfinity, longest = 0;
         foreach (var leg in p.Legs)

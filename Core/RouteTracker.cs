@@ -230,6 +230,18 @@ public sealed class RouteTracker
     /// <summary>Grids and stations to keep out of (set by the plugin; used when the route is planned).</summary>
     public IList<SystemData.World> Obstacles;
 
+    /// <summary>The territories hostile to you (set by the plugin), and whether routes go round them.</summary>
+    public IList<SystemData.World> Zones;
+    public bool AvoidZones = true;
+
+    private IList<SystemData.World> KeepOutOf()
+    {
+        if (!AvoidZones || Zones == null || Zones.Count == 0) return Obstacles;
+        var all = new List<SystemData.World>(Zones);
+        if (Obstacles != null) all.AddRange(Obstacles);
+        return all;
+    }
+
     /// <summary>The route's start follows the ship while it isn't under way on it (the plugin turns it on, and off while a block flies the list it was given).</summary>
     public bool FollowShip;
     /// <summary>Under this speed (m/s) on the first leg the ship counts as not under way; moved this far (m) from the start, the route is planned again.</summary>
@@ -240,17 +252,17 @@ public sealed class RouteTracker
         if (TargetName == null) return;
         Waypoints.Clear();
         planFrom = ship;
-        var from = ship;
+        var from = ship; var obstacles = KeepOutOf();
         foreach (var u in UserPoints)
         {
-            var det = Avoid ? DetourPlanner.Plan(from, u.Pos, u.Name, Clearance, Obstacles, Skipped, AvoidFields, AvoidSectors) : new List<Waypoint>();
+            var det = Avoid ? DetourPlanner.Plan(from, u.Pos, u.Name, Clearance, obstacles, Skipped, AvoidFields, AvoidSectors) : new List<Waypoint>();
             Waypoints.AddRange(det);
             var last = det.Count > 0 ? det[det.Count - 1].Pos : from;
             var stop = RouteExport.StopNear(last, u.Pos, Clearance, out _);
             Waypoints.Add(new Waypoint { Name = u.Name, Pos = stop, Pick = u.Pos, User = true });
             from = stop;
         }
-        if (Avoid) Waypoints.AddRange(DetourPlanner.Plan(from, Target, TargetName, Clearance, Obstacles, Skipped, AvoidFields, AvoidSectors));
+        if (Avoid) Waypoints.AddRange(DetourPlanner.Plan(from, Target, TargetName, Clearance, obstacles, Skipped, AvoidFields, AvoidSectors));
         // number the detours across the whole route
         int total = 0, k = 0;
         foreach (var w in Waypoints) if (!w.User) total++;
@@ -300,6 +312,7 @@ public sealed class RouteTracker
         double cap = SpeedCap > 0 && (maxSpeed <= 0 || SpeedCap < maxSpeed) ? SpeedCap : maxSpeed;
         Path = RoutePath.Make(TargetName, ship, Target, velocity, accel * AccelScale, cap, Waypoints, Next, Clearance, accel * BrakeScale, Curved, Bends,
             LegCapsFor(accel, AccelScale, BrakeScale, cap, maxSpeed));
+        Path.Zones = Zones;
     }
 
     /// <summary>
@@ -310,8 +323,10 @@ public sealed class RouteTracker
     {
         if (TargetName == null || !hasShip) return null;
         double cap = speedCap > 0 && (maxSpeed <= 0 || speedCap < maxSpeed) ? speedCap : maxSpeed;
-        return RoutePath.Make(TargetName, lastShip, Target, velocity, accel * accelScale, cap, Waypoints, Next, Clearance, accel * brakeScale, Curved, Bends,
+        var p = RoutePath.Make(TargetName, lastShip, Target, velocity, accel * accelScale, cap, Waypoints, Next, Clearance, accel * brakeScale, Curved, Bends,
             LegCapsFor(accel, accelScale, brakeScale, cap, maxSpeed));
+        p.Zones = Zones;
+        return p;
     }
 
     /// <summary>

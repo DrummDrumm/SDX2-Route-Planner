@@ -168,6 +168,7 @@ internal static class SidePreview
         Tracker.Avoid = s.AvoidBodies;
         Tracker.AvoidFields = s.AvoidFields;
         Tracker.AvoidSectors = s.AvoidSectors;
+        Tracker.AvoidZones = s.AvoidHostile;
         RouteExport.Offset = s.OffsetKm * 1000;
     }
 
@@ -233,6 +234,16 @@ internal static class SidePreview
         if (ShipChanged()) NewShip();
         GridObstacles.Update(now);
         Tracker.Obstacles = GridObstacles.Current;
+        if (Tracker.Zones != GridObstacles.Zones)
+        {
+            // the hostile zones changed (another sector's server, or who is hostile to you): the route only when it matters
+            Tracker.Zones = GridObstacles.Zones;
+            if (Snap.HasShip && Tracker.Avoid && Tracker.AvoidZones && HostileZones.Outdated(Path, Tracker.Zones, Tracker.Skipped))
+            {
+                Replan();
+                Notify("Hostile zones changed: route planned again. If the autopilot flies it, copy the new list.");
+            }
+        }
         if (now >= nextRoute)
         {
             nextRoute = now + 0.1;
@@ -667,7 +678,7 @@ internal static class SidePreview
         if (stops != null) foreach (var s in stops) pts.Add(new V3(s.X, s.Y, s.Z));
         var like = new RouteTracker
         {
-            Avoid = Tracker.Avoid, AvoidFields = Tracker.AvoidFields, AvoidSectors = Tracker.AvoidSectors, Clearance = Tracker.Clearance, ArriveRadius = Tracker.ArriveRadius, Obstacles = Tracker.Obstacles,
+            Avoid = Tracker.Avoid, AvoidFields = Tracker.AvoidFields, AvoidSectors = Tracker.AvoidSectors, Clearance = Tracker.Clearance, ArriveRadius = Tracker.ArriveRadius, Obstacles = Tracker.Obstacles, Zones = Tracker.Zones, AvoidZones = Tracker.AvoidZones,
             AccelScale = Limits.ThrustFraction(), BrakeScale = Limits.BrakeFraction(), SpeedCap = Limits.MaxSpeed, Curved = Limits.Parabolic,
         };
         return RouteEstimate.Make(like, pts, Snap.ShipPos, Snap.ShipVel, Snap.MaxAccel, Snap.MaxSpeed, ShipMass(), extraMassKg, Snap.Water, Snap.WaterCap, Snap.WaterRate, out r);
@@ -884,6 +895,7 @@ internal static class SidePreview
         Tracker.Avoid = Plugin.Settings.AvoidBodies;
         Tracker.AvoidFields = Plugin.Settings.AvoidFields;
         Tracker.AvoidSectors = Plugin.Settings.AvoidSectors;
+        Tracker.AvoidZones = Plugin.Settings.AvoidHostile;
         RouteExport.Offset = Plugin.Settings.OffsetKm * 1000;
         if (Snap.HasShip) Tracker.Replan(Snap.ShipPos);
         Snap.Track.Clear();

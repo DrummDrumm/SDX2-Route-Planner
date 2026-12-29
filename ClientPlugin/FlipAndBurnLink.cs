@@ -107,6 +107,7 @@ internal static class FlipAndBurnLink
                         if (speedControllerType != null && m.Name == "GetAs" && m.IsGenericMethodDefinition && m.GetParameters().Length == 0) { getAs = m.MakeGenericMethod(speedControllerType); break; }
                 }
                 catch (Exception e) { Plugin.Log("Flip and Burn speed state unavailable: " + e.Message); }
+                sessionTerritories = session.GetField("Territories", Any); // (not in an older Flip and Burn: no zones then)
                 found = true;
                 Plugin.Log("Flip and Burn found in " + asm.GetName().Name);
                 return;
@@ -125,6 +126,7 @@ internal static class FlipAndBurnLink
         getThrustData = getAs = menuClose = null; speedControllerType = null;
         thrustValid = thrustAccel = settingsMaxSpeed = ctrlState = null; configValue = stateValue = null;
         selType = null; selName = selPos = null; selRing = null;
+        sessionTerritories = clientHostile = zoneVolume = zoneFaction = null;
     }
 
     // members of Flip and Burn's own types, looked up once a world
@@ -231,6 +233,31 @@ internal static class FlipAndBurnLink
             return (double)thrustAccel.GetValue(data);
         }
         catch (Exception e) { Plugin.LogThrottled("reading Flip and Burn's max acceleration failed: " + (e.InnerException ?? e).Message); return 0; }
+    }
+
+    private static FieldInfo sessionTerritories, clientHostile, zoneVolume, zoneFaction;
+
+    /// <summary>The territories F&amp;B lists as hostile to you, the ones its own HUD marks (only read).</summary>
+    public static List<(string Tag, V3 Pos, double Radius)> HostileTerritories()
+    {
+        var res = new List<(string Tag, V3 Pos, double Radius)>();
+        try
+        {
+            var all = found ? sessionTerritories?.GetValue(null) : null;
+            if (all == null) return res;
+            clientHostile ??= all.GetType().GetField("ClientHostile", Any);
+            if (!(clientHostile?.GetValue(all) is System.Collections.IEnumerable zones)) return res;
+            foreach (var z in zones)
+            {
+                if (z == null) continue;
+                zoneVolume ??= z.GetType().GetField("Volume", Any);
+                zoneFaction ??= z.GetType().GetField("Faction", Any);
+                if (!(zoneVolume?.GetValue(z) is BoundingSphereD v)) continue;
+                res.Add(((zoneFaction?.GetValue(z) as IMyFaction)?.Tag ?? "", new V3(v.Center.X, v.Center.Y, v.Center.Z), v.Radius));
+            }
+        }
+        catch (Exception e) { Plugin.LogThrottled("reading Flip and Burn's hostile zones failed: " + (e.InnerException ?? e).Message); }
+        return res;
     }
 
     /// <summary>F&amp;B's speed cap (Settings.MaxSpeed), or 50 km/s.</summary>

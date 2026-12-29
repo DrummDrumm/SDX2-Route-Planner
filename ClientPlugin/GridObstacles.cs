@@ -20,7 +20,10 @@ internal static class GridObstacles
 
     public static IList<SystemData.World> Current => list;
 
-    public static void Reset() { list.Clear(); next = 0; }
+    /// <summary>The territories hostile to you; a new list whenever they change.</summary>
+    public static IList<SystemData.World> Zones { get; private set; } = new List<SystemData.World>();
+
+    public static void Reset() { list.Clear(); Zones = new List<SystemData.World>(); next = 0; }
 
     public static void Update(double now)
     {
@@ -29,5 +32,7 @@ internal static class GridObstacles
         list.Clear();
         foreach (var s in SystemData.Stations) list.Add(SystemData.Obstacle(s.Name, s.Pos, StationRadius, station: true));
         DetourPlanner.Merge(list);
+        var zones = HostileZones.Build(FlipAndBurnLink.HostileTerritories());
+        if (!HostileZones.Same(zones, Zones)) { Zones = zones; Plugin.Log("hostile zones: " + zones.Count); }
     }
 }

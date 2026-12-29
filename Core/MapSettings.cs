@@ -123,6 +123,8 @@ public sealed class MapSettings
     public bool AvoidFields = true;
     /// <summary>Routes go round Nexus sectors they neither start nor end in.</summary>
     public bool AvoidSectors = true;
+    /// <summary>Routes go round the territories hostile to you (Flip and Burn's own list).</summary>
+    public bool AvoidHostile = true;
     /// <summary>How far short of the destination a route stops, km (0.5 at the least; a base on a world's ground: 3 km over it at the least).</summary>
     public double OffsetKm = 3;
     /// <summary>The route panel's last limits.</summary>
@@ -210,6 +212,7 @@ public sealed class MapSettings
                     case "AvoidBodies": s.AvoidBodies = B(v, true); break;
                     case "AvoidFields": s.AvoidFields = B(v, true); break;
                     case "AvoidSectors": s.AvoidSectors = B(v, true); break;
+                    case "AvoidHostile": s.AvoidHostile = B(v, true); break;
                     case "OffsetKm": s.OffsetKm = D(v, 3); break;
                     case "Yaw": s.Yaw = D(v, s.Yaw); break;
                     case "Pitch": s.Pitch = D(v, s.Pitch); break;
@@ -274,7 +277,7 @@ public sealed class MapSettings
         L("PadPlan", PadPlan); L("PadCopy", PadCopy); L("PadSettings", PadSettings); L("KeyPanel", KeyPanel); L("PanelRight", PanelRight);
         L("OnlyInCockpit", OnlyInCockpit); L("FollowHeading", FollowHeading); L("ShipIconFromShip", ShipIconFromShip); L("ShipIconSide", ShipIconSide); L("PerShip", PerShip); L("FlightCues", FlightCues); L("TopPanel", TopPanel); L("FlightInfoHud", FlightInfoHud); L("FlightInfoMap", FlightInfoMap); L("InfoX", InfoX); L("InfoY", InfoY); L("InfoSize", InfoSize); L("CueStyle", Cues.ToString()); L("CopyAs", CopyFormat.ToString()); L("HideCrosshair", HideCrosshair); L("HudX", HudX); L("HudY", HudY); L("HudSize", HudSize); L("Ultra", Ultra); L("DefaultGridKm", DefaultGridKm); L("ShowMapWithNav", ShowMapWithNav); L("KeepNavOpen", KeepNavOpen); L("PlanSide", PlanSide); L("PreviewSize", PreviewSize); L("PlanX", PlanX); L("PlanY", PlanY); L("PlanScale", PlanScale); L("Theme", Theme);
         L("Pip", Pip); L("PipCorner", PipCorner); L("PipSize", PipSize); L("PipThirdPerson", PipThirdPerson); L("PipSpeedZoom", PipSpeedZoom);
-        L("AvoidBodies", AvoidBodies); L("AvoidFields", AvoidFields); L("AvoidSectors", AvoidSectors); L("OffsetKm", OffsetKm);
+        L("AvoidBodies", AvoidBodies); L("AvoidFields", AvoidFields); L("AvoidSectors", AvoidSectors); L("AvoidHostile", AvoidHostile); L("OffsetKm", OffsetKm);
         L("ApMaxSpeed", Limits.MaxSpeed); L("ApParabolic", Limits.Parabolic); L("ApThrustPct", Limits.ThrustPct);
         L("ApBrakePct", Limits.BrakePct);
         L("Yaw", Yaw); L("Pitch", Pitch);

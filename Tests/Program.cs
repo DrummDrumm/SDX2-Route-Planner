@@ -296,6 +296,108 @@ internal static class Program
         return len + V3.Distance(a, end);
     }
 
+    /// <summary>Territories hostile to you (made-up places and sizes): gone round, left the short way, and said when they can't be.</summary>
+    private static void Zones()
+    {
+        var c = new V3(3000e3, 5000e3, 0); // open space, far over the ecliptic
+        SystemData.World Z(string tag, V3 at, double r) => HostileZones.Build(new[] { (tag, at, r) })[0];
+        var zone = Z("ABC", c, 400e3);
+        var one = new List<SystemData.World> { zone };
+        V3 a = c + new V3(-1500e3, 30e3, 0), b = c + new V3(1500e3, 0, 20e3);
+        double In(V3 from, List<Waypoint> w, V3 to, SystemData.World z) { double n = 0; var p = from; foreach (var q in w) { n += HostileZones.Inside(z, p, q.Pos); p = q.Pos; } return n + HostileZones.Inside(z, p, to); }
+        Check(zone.Name == "ABC zone" && zone.IsZone && zone.IsObstacle && !zone.IsStation, "zone: named by its faction");
+        Check(Math.Abs(HostileZones.Inside(zone, a, c) - 400e3) < 1 && Math.Abs(HostileZones.Inside(zone, a, b) - 800e3) < 2e3 && HostileZones.Inside(zone, a, a + new V3(0, 1e6, 0)) == 0, "zone: how much of a line is in it");
+        foreach (bool more in new[] { false, true })
+        {
+            string opt = more ? " (fields and sectors too)" : "";
+            var round = DetourPlanner.Plan(a, b, "B", obstacles: one, fields: more, sectors: more);
+            Check(round.Count > 0 && In(a, round, b, zone) == 0 && RouteLength(a, round, b) < V3.Distance(a, b) * 1.15, "zone in the way: gone round" + opt);
+            Check(In(a, DetourPlanner.Plan(a, c + new V3(0, 100e3, 0), "C", obstacles: one, fields: more, sectors: more), c, zone) > 0
+                  && DetourPlanner.Plan(a, c + new V3(-100e3, 0, 0), "C", obstacles: one).Count == 0, "destination in the zone: flown into" + opt);
+            // inside near one edge, the way on right across it: out by the near edge, then round
+            var deep = c + new V3(-300e3, 0, 0);
+            var leave = DetourPlanner.Plan(deep, b, "B", obstacles: one, fields: more, sectors: more);
+            Check(leave.Count >= 2 && leave[0].Around == zone && In(deep, leave, b, zone) < 101e3, "starting in the zone: out the short way (" + Km(In(deep, leave, b, zone)) + "), then round it" + opt);
+            Check(DetourPlanner.Plan(deep, a, "A", obstacles: one, fields: more, sectors: more).Count == 0, "starting in the zone, way on is the short way out: straight" + opt);
+        }
+        // a high-security zone in a low-security one, and two that overlap: never into either
+        var pair = HostileZones.Build(new[] { ("ABC", c, 400e3), ("ABC", c, 150e3) });
+        Check(pair[0].Name != pair[1].Name, "two zones of one faction: names of their own");
+        var nested = DetourPlanner.Plan(a, b, "B", obstacles: pair);
+        Check(nested.Count > 0 && pair.TrueForAll(z => In(a, nested, b, z) == 0), "zone in a zone: gone round both");
+        V3 mid = c + new V3(0, 275e3, 0); // between the inner and the outer edge
+        var toMid = DetourPlanner.Plan(c + new V3(0, -1500e3, 0), mid, "M", obstacles: pair);
+        var inner = pair.Find(z => z.Radius < 200e3);
+        Check(toMid.Count > 0 && In(c + new V3(0, -1500e3, 0), toMid, mid, inner) == 0, "destination in the outer zone: still round the inner one");
+        var lap = HostileZones.Build(new[] { ("ABC", c, 400e3), ("DEF", c + new V3(100e3, 550e3, 0), 350e3) });
+        for (int k = 0; k < 12; k++)
+        {
+            V3 d = new V3(Math.Cos(k * Math.PI / 6), Math.Sin(k * Math.PI / 6), 0.1) * 2000e3;
+            var w = DetourPlanner.Plan(c - d, c + d, "B", obstacles: lap);
+            Check(lap.TrueForAll(z => In(c - d, w, c + d, z) == 0), "overlapping zones: neither entered (" + k * 30 + " deg)");
+        }
+        // round a world with stations in it: the world isn't gone round on its own inside the zone, and stays clear when the way starts in there
+        var mars = SystemData.FindWorld("Mars");
+        var mz = Z("ABC", mars.Pos + new V3(50e3, 0, 0), 700e3);
+        Check(mz.Name == "ABC zone (Mars)", "zone: named by the world it is at");
+        var stn = SystemData.Obstacle("Made-up Station", mars.Pos + new V3(0, 300e3, 0), 8000, station: true);
+        var there = new List<SystemData.World> { mz, stn };
+        V3 ma = mars.Pos + new V3(-1500e3, 20e3, 0), mb = mars.Pos + new V3(1500e3, 0, 0);
+        var past = DetourPlanner.Plan(ma, mb, "B", obstacles: there);
+        Check(past.Count > 0 && In(ma, past, mb, mz) == 0 && past.TrueForAll(w => w.Around == mz), "zone round a world: one detour, outside it");
+        var low = mars.Pos + new V3(-mars.Radius - 200e3, 0, 0);
+        var up = DetourPlanner.Plan(low, mb, "B", obstacles: there);
+        Check(up.Count >= 2 && LowestOver(low, up, mb, mars) > DetourPlanner.Top(mars) && In(low, up, mb, mz) < 700e3, "starting over the world in the zone: clear of the world, out the near side (" + Km(In(low, up, mb, mz)) + ")");
+        var ground = mars.Pos + new V3(0, 0, -mars.Radius - 50);
+        var off = DetourPlanner.Plan(ground, mars.Pos + new V3(0, 0, 2000e3), "B", obstacles: there);
+        double lowest = double.MaxValue; for (int i = 1; i <= off.Count; i++) lowest = Math.Min(lowest, V3.SegmentDistance(off[i - 1].Pos, i < off.Count ? off[i].Pos : mars.Pos + new V3(0, 0, 2000e3), mars.Pos, out _));
+        Check(off.Count >= 2 && lowest > DetourPlanner.Top(mars) && In(ground, off, mars.Pos + new V3(0, 0, 2000e3), mz) < 760e3, "taking off in the zone: up, out and round");
+        var ign = DetourPlanner.Plan(ma, mb, "B", obstacles: there, ignore: new HashSet<string> { mz.Name });
+        Check(!ign.Exists(w => w.Around == mz) && LowestOver(ma, ign, mb, mars) > DetourPlanner.Top(mars), "its detour removed: through the zone, still round the world");
+        // any way round random zones, worlds and fields ends without a hang, and never through a world
+        var rnd = new Random(7); int bad = 0, crossed = 0, slow = 0; var sw = new System.Diagnostics.Stopwatch();
+        for (int k = 0; k < 150; k++)
+        {
+            V3 R(double s) => new V3((rnd.NextDouble() - 0.5) * s, (rnd.NextDouble() - 0.5) * s * 0.2, (rnd.NextDouble() - 0.5) * s);
+            var zs = new List<(string, V3, double)>();
+            foreach (var name in new[] { "Mars", "Earth", "Ceres", "Venus", "Jupiter" }) { var w = SystemData.FindWorld(name); zs.Add(("ABC", w.Pos + R(200e3), w.Radius * 1.1 + 100e3 + rnd.NextDouble() * 500e3)); }
+            var zl = HostileZones.Build(zs);
+            V3 f = R(30000e3), g = R(30000e3);
+            if (SystemData.Worlds.Any(w => V3.Distance(w.Pos, f) < w.Radius * 1.3 || V3.Distance(w.Pos, g) < w.Radius * 1.3)) continue;
+            sw.Restart();
+            var way = DetourPlanner.Plan(f, g, "R", obstacles: zl, fields: k % 2 == 0, sectors: k % 4 == 0);
+            if (sw.ElapsedMilliseconds > 200) slow++;
+            foreach (var w in SystemData.Worlds) if (!w.IsStar && LowestOver(f, way, g, w) < w.Radius) bad++;
+            foreach (var z in zl) if (!HostileZones.In(z, f) && !HostileZones.In(z, g) && In(f, way, g, z) > 1000) crossed++;
+        }
+        Check(bad == 0, "random zones: no route through a world (" + bad + ")");
+        Check(crossed == 0, "random zones: none entered that could be gone round (" + crossed + ")");
+        Check(slow == 0, "random zones: planned at once (" + slow + " over 0.2 s)");
+
+        // the tracker, the Route Plan's rows, the copied list and the setting
+        var t = new RouteTracker { Avoid = true, Zones = one };
+        t.Update("B", b, true, a, V3.Zero, 10, 0);
+        Check(t.Waypoints.Exists(w => w.Around == zone) && HostileZones.On(t.Path, t.Zones).Count == 0 && !RoutePrint.GpsList(t.Path).Contains("Hostile"), "tracker: goes round the zone, nothing to warn of");
+        Check(PlanPanel.InfoRows(t.Path, null).Exists(r => r.Label == "Avoids" && r.Value.Contains("ABC zone")), "route plan: the zone is among what it avoids");
+        var gone = new List<SystemData.World>();
+        Check(HostileZones.Outdated(t.Path, gone, t.Skipped) && !HostileZones.Outdated(t.Path, one, t.Skipped), "zones changed: planned again when the zone it goes round is gone");
+        t.RemoveDetour(0); t.Update("B", b, true, a, V3.Zero, 10, 0);
+        Check(HostileZones.On(t.Path, t.Zones).Count == 1 && !HostileZones.Outdated(t.Path, one, t.Skipped), "detour removed: said, not planned again");
+        var off2 = new RouteTracker { Avoid = true, Zones = one, AvoidZones = false };
+        off2.Update("B", b, true, a, V3.Zero, 10, 0);
+        Check(off2.Waypoints.Count == 0 && PlanPanel.InfoRows(off2.Path, null).Exists(r => r.Label == "HOSTILE" && r.Value.StartsWith("goes through")), "option off: straight through, and said");
+        var into = new RouteTracker { Avoid = true, Zones = one, Curved = true };
+        into.Update("C", c, true, a, V3.Zero, 10, 0);
+        Check(PlanPanel.InfoRows(into.Path, null).Exists(r => r.Label == "HOSTILE" && r.Value.StartsWith("destination is inside ABC zone")) && !HostileZones.Outdated(into.Path, one, into.Skipped), "destination in the zone: said in the Route Plan");
+        string list = RoutePrint.GpsList(into.Path);
+        Check(list.Contains("# Hostile zone: destination is inside ABC zone") && FlightList.Parse(list).Error == null, "destination in the zone: said in the copied list, which still reads");
+        var late = new RouteTracker { Avoid = true };
+        late.Update("B", b, true, a, V3.Zero, 10, 0);
+        Check(HostileZones.Outdated(late.Path, one, late.Skipped), "a zone turns up on the way: planned again");
+        var sorted = HostileZones.Build(new[] { ("B", c, 1e5), ("A", c, 2e5) });
+        Check(HostileZones.Same(sorted, HostileZones.Build(new[] { ("A", c, 2e5), ("B", c, 1e5) })) && !HostileZones.Same(sorted, one) && HostileZones.Build(new[] { ("A", c, 0d), ("A", c, double.NaN) }).Count == 0, "the same zones in another order: no change");
+    }
+
     private static void Fields()
     {
         var earth = SystemData.FindWorld("Earth"); var jupiter = SystemData.FindWorld("Jupiter");
@@ -340,6 +442,7 @@ internal static class Program
             Check(before == (home ? 1 : 2) && after == (home ? 0 : 1), "belt: " + (home ? "from" : "to") + " a world on its far side, the near side is gone round (entered " + before + " -> " + after + " times)");
         }
         SectorChanges();
+        Zones();
         // a removed detour (Shift+right-click) stays removed
         var ign = DetourPlanner.Plan(from, to, "J", ignore: new HashSet<string> { "The Belt" }, fields: true);
         Check(!ign.Exists(w => w.Around == SystemData.BeltField), "belt: its detour removed, flown through");
@@ -1205,9 +1308,9 @@ internal static class Program
             Check(inv, "route: TimeAt is the inverse of AlongAt (for the pinned T+ marks)");
         }
         {
-            // water: Canterbury 0.87 MW / (efficiency 10 x water 0.00156) = 55.8 L/s at 100 %, burning and braking only
+            // water, a worked example (a drive of 0.87 MW; the plugin reads the real figures from the ship): 0.87 / (efficiency 10 x water 0.00156) = 55.8 L/s at 100 %, burning and braking only
             double rate = 0.87 / (10 * 0.00156);
-            Check(Math.Abs(rate - 55.77) < 0.05, "fuel: Canterbury burns 55.8 L/s (the SDX2 sheet)");
+            Check(Math.Abs(rate - 55.77) < 0.05, "fuel: a 0.87 MW drive burns 55.8 L/s");
             var fp = RoutePath.Make("T", V3.Zero, new V3(4e9, 0, 0), V3.Zero, 30, 50000, null, 0);
             var fl = fp.First;
             double full = RouteFuel.Litres(fp, 30, rate), half = RouteFuel.Litres(fp, 60, rate);

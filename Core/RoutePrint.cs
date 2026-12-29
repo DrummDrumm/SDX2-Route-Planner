@@ -50,6 +50,7 @@ public static class RoutePrint
         sb.Append("# Planned from ").Append(Xyz(p.Start)).Append('\n');
         sb.Append("# ").Append(StopNote(r.Stop)).Append('\n');
         foreach (var b in r.Borders) sb.Append("# Sector border ").Append(b.From).Append(" > ").Append(b.To).Append(" at ").Append(Xyz(b.Pos)).Append('\n');
+        foreach (var x in HostileZones.On(p, p.Zones)) sb.Append("# Hostile zone: ").Append(Name(HostileZones.Say(x))).Append('\n');
         sb.Append("# stop = come to rest there.  through N = pass it at up to N m/s, already turning for the next point\n");
         sb.Append("# (no number: as fast as the turn allows).  within N = how close counts as reached, in metres.\n");
         sb.Append("# top = top speed, m/s.  burn, brake = share of thrust for speeding up and slowing down, %.\n");

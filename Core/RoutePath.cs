@@ -33,7 +33,7 @@ public static class DetourPlanner
     public const double Slack = 1.15;
 
     /// <summary>Above this distance from a world's centre a point is clear of its ground (hills reach a few % of the radius).</summary>
-    public static double Top(SystemData.World w) => w.IsObstacle ? w.Radius * 1.05 : w.Hills > w.Radius ? w.Hills : Math.Max(w.Radius * 1.1, w.TallHills);
+    public static double Top(SystemData.World w) => w.IsZone ? w.Radius : w.IsObstacle ? w.Radius * 1.05 : w.Hills > w.Radius ? w.Hills : Math.Max(w.Radius * 1.1, w.TallHills);
 
     /// <summary>A pick of the world itself (its centre), not of a point on it: a route there stops at the clearance and never goes round it.</summary>
     public static bool IsCore(SystemData.World w, V3 p) => V3.Distance(p, w.Pos) < w.Radius * 0.5 && !AtGroundFacility(p);
@@ -256,6 +256,12 @@ public static class DetourPlanner
         {
             if (ignore != null && w.Name != null && ignore.Contains(w.Name)) { skip.Add(w); continue; } // detours you removed: flown straight past
             if (w == sol) continue;
+            if (w.IsZone)
+            {
+                // one you fly to is flown into; one you start in is left the short way (below), unless the way on does that
+                if (HostileZones.In(w, target) || HostileZones.In(w, start) && HostileZones.LeavesSoon(w, start, target, clearance)) skip.Add(w);
+                continue;
+            }
             // an asteroid field or a sector you start or end in can't be kept out of: flown through
             if (w.IsField) { if (V3.Distance(start, w.Pos) <= w.Radius || V3.Distance(target, w.Pos) <= w.Radius) skip.Add(w); continue; }
             if (w.IsObstacle)
@@ -271,11 +277,31 @@ public static class DetourPlanner
             if (OnGround(w, target)) { downTo = w; e = Climb(w, target, start, clearance); }
         }
         // a world inside a field or sector that is gone round needs no detour of its own: its corner would lead in there
+        HostileZones.Join(all, skip, start, target);
+        // (a hostile zone wholly in a field or sector that is gone round needs none either)
+        if (fields || sectors)
+            foreach (var z in all.FindAll(w => w.IsZone && !skip.Contains(w) && all.Exists(f => f.IsField && !skip.Contains(f) && V3.Distance(f.Pos, w.Pos) + w.Radius <= f.Radius))) skip.Add(z);
+        var leaving = new HashSet<SystemData.World>(skip); // for the way out of a zone: what is in it still counts
         var inside = fields || sectors ? all.FindAll(w => !w.IsField && !w.IsObstacle && !skip.Contains(w)
             && all.Exists(z => z.IsField && !skip.Contains(z) && V3.Distance(z.Pos, w.Pos) < z.Radius)) : new List<SystemData.World>();
+        // the same for what is wholly in a hostile zone that is gone round
+        inside.AddRange(all.FindAll(w => !w.IsZone && !skip.Contains(w) && !inside.Contains(w)
+            && all.Exists(z => z.IsZone && !skip.Contains(z) && V3.Distance(z.Pos, w.Pos) + Top(w) <= z.Radius)));
         foreach (var w in inside) skip.Add(w);
         V3 solOut = outOfSol ? Out(sol, s, target) : s;
-        Solve(all, solOut, e, clearance, skip, 0, pts);
+        // in a hostile zone: straight out of it (round what is in the way), then on
+        var exits = new List<(V3 Pos, SystemData.World Around)>(); var on = solOut;
+        for (int k = 0; k < 4; k++)
+        {
+            var z = all.Find(w => w.IsZone && !skip.Contains(w) && HostileZones.In(w, on));
+            if (z == null) break;
+            var gate = HostileZones.Exit(z, on, target);
+            Solve(all, on, gate, clearance, leaving, 0, exits);
+            exits.Add((gate, z));
+            on = gate;
+        }
+        Solve(all, on, e, clearance, skip, 0, pts);
+        pts.InsertRange(0, exits);
         if (outOfSol) pts.Insert(0, (solOut, sol));
         // climb / come down straight when the way goes round that world, or the direct line would graze it
         // leaving a station or base: straight out of it first when the way goes round it or the direct line heads in through it
@@ -295,7 +321,14 @@ public static class DetourPlanner
         {
             V3 to = i < pts.Count ? pts[i].Pos : target;
             foreach (var w in inside)
-                if (V3.SegmentDistance(at, to, w.Pos, out _) < Floor(w, at, to, clearance)) return Plan(start, target, targetName, clearance, obstacles, ignore);
+                if (!w.IsField && V3.SegmentDistance(at, to, w.Pos, out _) < Floor(w, at, to, clearance))
+                {
+                    // (the hostile zones are given up last)
+                    if (fields || sectors) return Plan(start, target, targetName, clearance, obstacles, ignore);
+                    var solid = new List<SystemData.World>();
+                    foreach (var o in obstacles) if (!o.IsZone) solid.Add(o);
+                    return Plan(start, target, targetName, clearance, solid, ignore);
+                }
             at = to;
         }
         // low over a world (taking off, landing, a hop between two points by its ground): over its hills, never into them
@@ -643,6 +676,8 @@ public sealed class RoutePath
     public double Distance, Eta, MaxAccel, MaxSpeed, Clearance;
     /// <summary>Parabolic: the points are flown through on one curved leg, not stopped at.</summary>
     public bool Curved;
+    /// <summary>The territories hostile to you when this was made (<see cref="HostileZones"/>); null: none.</summary>
+    public IList<SystemData.World> Zones;
     /// <summary>The destination is itself where the ship stops (an autopilot's flight list): no stop short of it is worked out.</summary>
     public bool ExactStop;
 

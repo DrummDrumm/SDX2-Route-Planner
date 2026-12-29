@@ -42,7 +42,9 @@ public static class SystemData
         public bool IsPlanet => Parent == "";
         public bool IsAsteroid => Parent == "Belt";
         /// <summary>Not a world: a grid or station the route keeps out of (Radius already has the margin; no clearance on top).</summary>
-        public bool IsObstacle => Parent == ObstacleParent || Parent == StationParent;
+        public bool IsObstacle => Parent == ObstacleParent || Parent == StationParent || Parent == ZoneParent;
+        /// <summary>A territory hostile to you (<see cref="HostileZones"/>).</summary>
+        public bool IsZone => Parent == ZoneParent;
         /// <summary>A known station (kept apart from your grids when nearby spheres are merged).</summary>
         public bool IsStation => Parent == StationParent;
         /// <summary>An asteroid field a route may keep out of (the Trojans, the Greeks, the Belt): not a world, no clearance or ground.</summary>
@@ -113,7 +115,7 @@ public static class SystemData
     private static World W(string n, string parent, double x, double y, double z, double r, int rgb = 0x9AA4AE, double tallHills = 0) =>
         new World { Name = n, Parent = parent, Pos = new V3(x, y, z), Radius = r, Color = MapColor.Rgb(rgb), TallHills = tallHills };
 
-    public const string ObstacleParent = "(obstacle)", StationParent = "(station)", FieldParent = "(field)";
+    public const string ObstacleParent = "(obstacle)", StationParent = "(station)", FieldParent = "(field)", ZoneParent = "(zone)";
 
     /// <summary>The Trojans and the Greeks as spheres (their sectors), for routes that keep out of the asteroid fields.</summary>
     public static World[] Fields => fields ?? (fields = Array.ConvertAll(Array.FindAll(Sectors, s => s.Name == "Trojans" || s.Name == "Greeks"),

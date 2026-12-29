@@ -13,7 +13,8 @@ is the planning. Each works without the other; with both loaded, the route plann
 
 - **What it is:** a client-side Pulsar plugin for SDX2. Beside Flip and Burn's N list it shows a Route Plan panel
   for the ship you fly: burn, coast and brake legs, the flip point, the ETA from Flip and Burn's own acceleration,
-  water use, Nexus sector borders crossed, and detours round planets, moons and (optionally) the asteroid fields and sectors you neither start nor end in.
+  water use, Nexus sector borders crossed, and detours round planets, moons, the territories hostile to you
+  and (optionally) the asteroid fields and sectors you neither start nor end in.
 - **Flight info:** the route being flown in figures (destination and ETA, next point, flip, sector border, speed,
   water), on the HUD and on the 3D Star Map's full map. The map's **FLIGHT INFO** and **SHOW ON HUD** buttons switch it.
 - **Second screen (off by default):** the Route Plan and the flight info can each have a window on another monitor,
@@ -40,8 +41,8 @@ Built to sit inside SDX2's client-plugin rules and PluginHub's review points:
 
 - **Read-only.** No write to any block, Custom Data, grid or mod state, and no simulated input. The copied list is
   plain text a pilot could write by hand.
-- **Only what your own game shows you.** Your ship, your GPS list, Flip and Burn's N list and discovered points of
-  interest. No other grid is read (not even your own or your faction's), nothing is read from Spectrum, and no chat
+- **Only what your own game shows you.** Your ship, your GPS list, Flip and Burn's N list, discovered points of
+  interest and the hostile territories Flip and Burn marks on its own HUD. No other grid is read (not even your own or your faction's), nothing is read from Spectrum, and no chat
   is read or posted.
 - **Asteroids:** not looked for at all. Flip and Burn's own warning is untouched.
 - **Gravity:** only where your ship is.
@@ -117,7 +118,7 @@ Under its settings, the Route Plan's route info shows four big figures (distance
 left** on arrival), the burn / coast / brake timeline, then one row per subject: where it goes and stops, the waypoints
 and detours and what they avoid, how it flies, burn / coast / brake times, the flip, acceleration, **water** (litres,
 now → on arrival, at the highest thrust the route uses), closing speed and drift, and the sector borders crossed.
-Warnings (overshoot, low water, gravity, a world in the way) are in the warning colour. On a short screen the last
+Warnings (overshoot, low water, gravity, a hostile zone, a world in the way) are in the warning colour. On a short screen the last
 rows are left out. Closing the N list leaves the Route Plan up (hold the cursor key to click it); CLOSE, Esc or the
 plan key puts it away. **CANCEL ROUTE** drops the planned route (destination, waypoints, bends and leg
 settings); Flip and Burn's own pick and anything already copied to the autopilot block stay as they are.
@@ -243,7 +244,7 @@ its own Custom Data by itself whenever it changes.
 - On its first run the script sets its Custom Data out with the Flight List tag at the top and a note under it
   saying where to paste. Paste the list there (COPY GPS LIST with "Copy route as: Flight list", or Copy for
   Autopilot in the EDIT TEXT window). A NAVOS Journey list pasted there is not flown; the script says so.
-- The script knows nothing about worlds, asteroids or other ships. The points are the route.
+- The script knows nothing about worlds, asteroids, hostile zones or other ships. The points are the route.
 - SDX2: script access needs a support ticket, and all your PBs together must stay under 0.5 ms per cycle.
 
 `PB Autopilot/Check` compiles the paste form the way the game does and flies it in a simulation (`dotnet run -c Release`

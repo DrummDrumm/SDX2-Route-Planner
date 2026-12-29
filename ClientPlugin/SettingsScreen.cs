@@ -290,6 +290,7 @@ internal sealed partial class SettingsScreen : MyGuiScreenBase
         Check("Detours round worlds", "Bend the route round planets and moons in the way .", s.AvoidBodies, v => { s.AvoidBodies = v; Replan(); });
         Check("Keep out of asteroid fields", "Also go over or under the Belt and round the Trojans and Greeks, unless the route starts or ends in them. From or to a point in the Belt, it leaves the Belt and goes round the rest of it.", s.AvoidFields, v => { s.AvoidFields = v; Replan(); });
         Check("Avoid extra sector changes", "Go round Nexus sectors the route neither starts nor ends in, so you don't change server on the way.", s.AvoidSectors, v => { s.AvoidSectors = v; Replan(); });
+        Check("Avoid hostile zones", "Go round the territories hostile to you, where Flip and Burn can hold your ship to normal speed. One the route starts or ends in can't be gone round: the Route Plan says so.", s.AvoidHostile, v => { s.AvoidHostile = v; Replan(); });
         Slider("Offset", (float)s.OffsetKm, 0.5f, 20, v => { s.OffsetKm = Math.Round(v * 2) / 2; RouteExport.Offset = s.OffsetKm * 1000; Replan(); },
             v => (Math.Round(v * 2) / 2).ToString("0.0", CultureInfo.InvariantCulture) + " km",
             "How far short of the destination the route stops. Over a base on a planet or moon: at least 3 km up, higher if your thrust can't hold lower.");
@@ -607,7 +608,7 @@ internal sealed partial class SettingsScreen : MyGuiScreenBase
         s.TopPanel = d.TopPanel; s.FlightInfoHud = d.FlightInfoHud; s.FlightInfoMap = d.FlightInfoMap; s.InfoX = d.InfoX; s.InfoY = d.InfoY; s.InfoSize = d.InfoSize; s.HudX = d.HudX; s.HudY = d.HudY; s.HudSize = d.HudSize;
         s.Theme = d.Theme; s.Palettes.Clear(); s.Colors.Clear(); s.ApplyLook();
         s.Ultra = d.Ultra; SidePreview.ApplyQuality(d.Ultra);
-        s.AvoidBodies = d.AvoidBodies; s.AvoidFields = d.AvoidFields; s.AvoidSectors = d.AvoidSectors; s.OffsetKm = d.OffsetKm; RouteExport.Offset = d.OffsetKm * 1000;
+        s.AvoidBodies = d.AvoidBodies; s.AvoidFields = d.AvoidFields; s.AvoidSectors = d.AvoidSectors; s.AvoidHostile = d.AvoidHostile; s.OffsetKm = d.OffsetKm; RouteExport.Offset = d.OffsetKm * 1000;
         s.KeyPlan = d.KeyPlan; s.KeyCopy = d.KeyCopy; s.KeySettings = d.KeySettings; s.PadPlan = d.PadPlan; s.PadCopy = d.PadCopy; s.PadSettings = d.PadSettings;
         SecondScreen.SetPlan(false); SecondScreen.SetInfo(false);
         s.SecondPlan.Set(d.SecondPlan); s.SecondInfo.Set(d.SecondInfo); s.SecondShare = d.SecondShare;
