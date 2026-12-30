@@ -47,7 +47,8 @@ public sealed class FlightInfo
         if (!last)
         {
             Add("Next", Names.Short(p.Waypoints[n].Name) + " (" + (n + 1) + " of " + count + ")");
-            Add("", Fmt.Dist(first.Distance) + "  in " + Time(first.Eta));
+            ToNext(p, out var toNext, out var nextEta);
+            Add("", Fmt.Dist(toNext) + "  in " + Time(nextEta));
             Add("Then", Names.Short(n + 1 < p.Waypoints.Count ? p.Waypoints[n + 1].Name : p.TargetName ?? ""));
         }
         double top = 0;
@@ -81,7 +82,8 @@ public sealed class FlightInfo
         Row("To", fin.TargetSector.Dx + " " + fin.TargetSector.Name + (fin.StationAtTarget != null ? "  (" + Names.Short(fin.StationAtTarget.Name) + ")" : ""), T.Text);
         if (n < p.Waypoints.Count)
         {
-            Row("Next point", Names.Short(p.Waypoints[n].Name) + " (" + (n + 1) + " of " + count + ")   " + Fmt.Dist(r.Distance) + " in " + Time(r.Eta), T.Detour);
+            ToNext(p, out var toNext, out var nextEta);
+            Row("Next point", Names.Short(p.Waypoints[n].Name) + " (" + (n + 1) + " of " + count + ")   " + Fmt.Dist(toNext) + " in " + Time(nextEta), T.Detour);
             Row("Then", Names.Short(n + 1 < p.Waypoints.Count ? p.Waypoints[n + 1].Name : p.TargetName ?? ""), T.Detour);
         }
         foreach (var x in HostileZones.On(p, p.Zones)) Row("HOSTILE", HostileZones.Say(x), T.Warn);
@@ -119,6 +121,18 @@ public sealed class FlightInfo
             if (borders.Count > shown) Row("", "+ " + (borders.Count - shown) + " more (Nexus transfers: stay in the seat)", T.Border);
         }
         return l;
+    }
+
+    /// <summary>
+    /// How far along the line flown to the next point, and how long by the burn plan. A leg ends at the next point
+    /// unless the route curves through it (one leg to each point the ship rests at): then up to where the curve passes it.
+    /// </summary>
+    public static void ToNext(RoutePath p, out double dist, out double eta)
+    {
+        var g = p.First; dist = g.Distance; eta = g.Eta;
+        if (p.Next >= p.Waypoints.Count || V3.Distance(g.Target, p.Waypoints[p.Next].Pos) < 1) return;
+        g.Nearest(p.Waypoints[p.Next].Pos, out dist);
+        eta = g.TimeAt(dist);
     }
 
     /// <summary>How far along the route a point on it is, along the line flown (curves and all), as the Route Plan measures.</summary>

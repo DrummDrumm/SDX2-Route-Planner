@@ -2141,6 +2141,18 @@ internal static class Program
                 var compact = ci.Rows.Find(r => r.Label == "Border").Value ?? "";
                 Check(planB.Count > 0 && compact.Contains(planB[0].Substring(planB[0].LastIndexOf(" @ ") + 3) + "  "),
                     "the ROUTE IN FLIGHT panel gives the first border at the same distance along the route (" + compact + ")");
+                // the next point on a curved leg: the distance along the curve to where it passes the point, not the whole leg
+                // (once "Next point Kink (1 of 2) 7,760 km", the whole leg to the destination)
+                cp.First.Nearest(cw[0].Pos, out var atNext);
+                var nextRow = ci.Detail.Find(r => r.Label == "Next point").Value ?? "";
+                var nextHud = ci.Rows.SkipWhile(r => r.Label != "Next").Skip(1).FirstOrDefault().Value ?? "";
+                Check(cp.Legs.Count == 1 && atNext > 1e3 && atNext < cp.First.Distance * 0.8 && nextRow.Contains("   " + Fmt.Dist(atNext) + " in ")
+                    && !nextRow.Contains(Fmt.Dist(cp.First.Distance)) && nextHud.StartsWith(Fmt.Dist(atNext) + "  in "),
+                    "Flight Info's next point on a curved leg: the distance to it along the curve (" + nextRow + " / " + nextHud + ", the leg " + Fmt.Dist(cp.First.Distance) + ")");
+                FlightInfo.ToNext(cp, out _, out var etaNext);
+                Check(etaNext > 0 && etaNext < cp.First.Eta, "Flight Info's next point on a curved leg: the time to it, not to the leg's end (" + Fmt.Time(etaNext) + " of " + Fmt.Time(cp.First.Eta) + ")");
+                FlightInfo.ToNext(fp, out var fpNext, out _);
+                Check(Near(fpNext, fp.First.Nearest(fp.Waypoints[fp.Next].Pos, out var fpAt) < 1 ? fpAt : fp.First.Distance, 1), "Flight Info's next point on the autopilot route: along its line too");
                 // flown by the autopilot block (legs made for the cues, which skip the borders): found on the line flown
                 var fb0 = FlightInfo.Borders(fp);
                 bool onLine = fb0.Count > 0;
