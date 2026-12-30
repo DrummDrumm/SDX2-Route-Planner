@@ -17,7 +17,7 @@ is the planning. Each works without the other; with both loaded, the route plann
   and (optionally) the asteroid fields and sectors you neither start nor end in.
 - **Flight info:** the route being flown in figures (destination and ETA, next point, flip, sector border, speed,
   water), on the HUD and on the 3D Star Map's full map. The map's **FLIGHT INFO** and **SHOW ON HUD** buttons switch it.
-- **Second screen (off by default):** the Route Plan and the flight info can each have a window on another monitor,
+- **Second screen (Windows only, off by default):** the Route Plan and the flight info can each have a window on another monitor,
   with mouse and touch, from the settings' **2nd Screen** tab. They need a second monitor: with only one, no window opens.
   Each has its own **Monitor** setting, so they can stand on different monitors; the one the game is on is never used.
   The windows never take focus from the game. A row of buttons across

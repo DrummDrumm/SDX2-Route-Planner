@@ -123,6 +123,12 @@ internal sealed partial class SettingsScreen : MyGuiScreenBase
     /// <summary>The page shown (kept while the game runs): 0 map, 1 keys, 2 route, 3 look, 4 second screen, 5 help.</summary>
     private static int page;
     private static readonly string[] Pages = { "Panel", "Keys", "Route", "Look", "2nd Screen", "Help" };
+    /// <summary>The page left out of the tabs (-1: none): the second screen needs Windows (<see cref="SecondScreen"/>).</summary>
+#if LINUX
+    private const int HiddenPage = 4;
+#else
+    private const int HiddenPage = -1;
+#endif
     /// <summary>The colour being edited on the Look page (a <see cref="MapTheme.Slots"/> index).</summary>
     private static int colorSlot;
     private bool syncing;
@@ -137,11 +143,12 @@ internal sealed partial class SettingsScreen : MyGuiScreenBase
         float top = caption.Position.Y + caption.Size.Y / 2 + 0.02f;
 
         // ---- tabs
-        float tabW = (W - 0.06f) / Pages.Length;
-        for (int i = 0; i < Pages.Length; i++)
+        float tabW = (W - 0.06f) / (HiddenPage < 0 ? Pages.Length : Pages.Length - 1);
+        for (int i = 0, at = 0; i < Pages.Length; i++)
         {
+            if (i == HiddenPage) continue;
             int p = i;
-            var tab = new MyGuiControlButton(new Vector2(-W / 2 + 0.03f + tabW * i + tabW / 2, top), text: new StringBuilder(Pages[i]),
+            var tab = new MyGuiControlButton(new Vector2(-W / 2 + 0.03f + tabW * at++ + tabW / 2, top), text: new StringBuilder(Pages[i]),
                 originAlign: MyGuiDrawAlignEnum.HORISONTAL_CENTER_AND_VERTICAL_TOP, onButtonClick: b => { page = p; RecreateControls(false); })
                 { VisualStyle = MyGuiControlButtonStyleEnum.Rectangular, Size = new Vector2(tabW - 0.006f, 0.04f), Checked = i == page };
             Controls.Add(tab);
