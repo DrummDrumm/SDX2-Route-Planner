@@ -155,6 +155,8 @@ internal static class Program
         Crossings();
         Labels();
         Detours();
+        Zones();
+        SectorChanges();
         Fields();
         Tracker();
         Export();
