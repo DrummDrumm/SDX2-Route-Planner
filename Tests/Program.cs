@@ -165,6 +165,7 @@ internal static class Program
         StopCallSteady();
         PadFocus();
         Trajectories();
+        StationChecks();
         Render(outDir, "");
         MapTheme.Current = MapTheme.Tachi;
         Render(outDir, "-hud");
@@ -1211,6 +1212,7 @@ internal static class Program
                   && SystemData.Stations[1].Name == "Tycho Station" && SystemData.Stations[1].Above == 0 && SystemData.Stations[1].Pos.X == had[3].Value.X,
                   "stations: from region.place.STN GPS points only, once each; on a world's ground = ground facility");
             Check(!SystemData.IsStationGps("Tycho") && !SystemData.IsStationGps("a.b.c") && !SystemData.IsStationGps("Belt..STN") && SystemData.IsStationGps(" belt.Tycho.stn "), "stations: only names of the form region.place.STN count");
+            Check(SystemData.IsStationGps("Belt.Tycho.STN", out var st1) && st1 == "Tycho Station" && SystemData.IsStationGps("Ceres.Ceres Station.STN", out var st2) && st2 == "Ceres Station" && SystemData.IsStationGps("Earth.Lovell City.STN", out var st3) && st3 == "Lovell City" && SystemData.IsStationGps("Mars.Mariner Valley.STN", out var st4) && st4 == "Mariner Valley" && SystemData.IsStationGps("Mars.Tharsis.STN", out var st5) && st5 == "Tharsis Station", "stations: names that already say what they are get no extra \"Station\"");
             SystemData.SetKnownStations(had);
         }
     }
