@@ -58,7 +58,10 @@ public static class PlanPanel
     /// The big figures across the top of the route info: distance, ETA, top speed and the water left on arrival (the
     /// warning colour when the route leaves the tanks under <see cref="RouteFuel.WarnBelow"/> or runs them dry).
     /// </summary>
-    public static List<Tile> Tiles(RoutePath p, MapSnapshot s)
+    public static List<Tile> Tiles(RoutePath p, MapSnapshot s) => Tiles(p, s, WaterUsed(p, s));
+
+    /// <summary>The same with the route's water given (litres; NaN: not known).</summary>
+    public static List<Tile> Tiles(RoutePath p, MapSnapshot s, double used)
     {
         var T = MapTheme.Current;
         var l = new List<Tile>();
@@ -68,7 +71,6 @@ public static class PlanPanel
         l.Add(new Tile("DISTANCE", Fmt.Dist(p.Distance), T.Text));
         l.Add(new Tile("ETA", double.IsNaN(p.Eta) ? "--" : Fmt.Time(p.Eta), over ? T.Warn : T.Brake));
         l.Add(new Tile("TOP SPEED", Fmt.Speed(peak), T.Coast));
-        double used = WaterUsed(p, s);
         if (double.IsNaN(used)) l.Add(new Tile("WATER", "--", T.Dim));
         else if (!(s.WaterCap > 0)) l.Add(new Tile("WATER", "no tanks", T.Warn));
         else
@@ -196,6 +198,69 @@ public static class PlanPanel
         l.AddRange(hazards);
         return l;
     }
+
+    /// <summary>A line of text kept to a width: drawn smaller if it is too long, and cut short if that is not enough.</summary>
+    public static void FitText(IMapCanvas c, string t, float x, float y, float size, MapColor col, float room)
+    {
+        float tw = c.TextWidth(t, size);
+        if (tw > room)
+        {
+            float small = Math.Max(size * 0.72f, size * room / tw);
+            y += (size - small) * 0.5f; size = small;
+            if (c.TextWidth(t, size) > room)
+            {
+                while (t.Length > 4 && c.TextWidth(t + "...", size) > room) t = t.Substring(0, t.Length - 1);
+                t = t.TrimEnd() + "...";
+            }
+        }
+        c.Text(t, x, y, size, col);
+    }
+
+    /// <summary>The height of one label / value row of the route info at text size px.</summary>
+    public static float InfoRowH(float px) => px * 1.3f * 1.02f;
+
+    /// <summary>The height of <see cref="DrawInfo"/>.</summary>
+    public static float InfoH(float px, bool timeline, int rows) =>
+        px * 2.9f + (timeline ? PanelStyle.TimeBarH(px * 0.9f * 0.95f) : 0) + px * 0.3f + rows * InfoRowH(px);
+
+    /// <summary>
+    /// The route info, the same in the Route Plan and the flight info: the big figures in a row of tiles, the burn /
+    /// coast / brake timeline of leg (null: none), then the label / value rows. x, w: inside the panel's padding.
+    /// </summary>
+    public static void DrawInfo(IMapCanvas c, float x, float ty, float w, float px, List<Tile> tiles, RoutePlan leg, bool moreLegs, List<InfoRow> rows)
+    {
+        float sp = px * 0.9f, tileH = px * 2.9f;
+        if (tiles.Count > 0)
+        {
+            float tg = px * 0.5f, tw = (w - tg * (tiles.Count - 1)) / tiles.Count;
+            for (int i = 0; i < tiles.Count; i++)
+            {
+                float tx = x + i * (tw + tg);
+                c.Rect(tx, ty, tw, tileH - px * 0.4f, Dim.WithAlpha(0.08f));
+                c.Rect(tx, ty, Math.Max(2f, px / 8f), tileH - px * 0.4f, tiles[i].Col.WithAlpha(0.8f));
+                FitText(c, tiles[i].Label, tx + px * 0.5f, ty + px * 0.25f, sp * 0.7f, Dim, tw - px * 0.8f);
+                FitText(c, tiles[i].Value, tx + px * 0.5f, ty + px * 1.05f, px * 1.1f, tiles[i].Col, tw - px * 0.8f);
+            }
+        }
+        ty += tileH;
+        if (leg != null)
+        {
+            PanelStyle.TimeBar(c, new Box(x, ty, w, 0), px / 12f, sp * 0.95f, leg.BurnTime, leg.CoastTime, leg.BrakeTime, moreLegs ? "LEG 1 " : "ETA ");
+            ty += PanelStyle.TimeBarH(sp * 0.95f);
+        }
+        ty += px * 0.3f;
+        // then label / value rows: the labels in one column, the values beside them
+        float rlw = 0, rsp = sp * 0.92f;
+        foreach (var r in rows) rlw = Math.Max(rlw, c.TextWidth(r.Label, rsp * 0.9f));
+        rlw = Math.Min(rlw, w * 0.32f) + px * 0.8f;
+        foreach (var r in rows)
+        {
+            if (r.Label.Length > 0) FitText(c, r.Label, x, ty + rsp * 0.05f, rsp * 0.9f, r.Col.Equals(MapTheme.Current.Warn) ? r.Col : Dim, rlw - px * 0.4f);
+            FitText(c, r.Value, x + rlw, ty, rsp, r.Col, w - rlw);
+            ty += InfoRowH(px);
+        }
+    }
+
     /// <summary>What was clicked on the full map's route card this frame.</summary>
     public struct CardHit { public bool Plan, Copy, Clear; }
 
@@ -330,23 +395,8 @@ public static class PlanPanel
     {
         var c = ui.C;
         var hit = new RouteHit();
-        // a line of text kept inside the panel: drawn smaller if it is too long, and cut short if that is not enough
-        void Fit(string t, float fx, float fy, float size, MapColor col, float room = -1)
-        {
-            if (room < 0) room = x + w - px * 1.1f - fx;
-            float tw = c.TextWidth(t, size);
-            if (tw > room)
-            {
-                float small = Math.Max(size * 0.72f, size * room / tw);
-                fy += (size - small) * 0.5f; size = small;
-                if (c.TextWidth(t, size) > room)
-                {
-                    while (t.Length > 4 && c.TextWidth(t + "...", size) > room) t = t.Substring(0, t.Length - 1);
-                    t = t.TrimEnd() + "...";
-                }
-            }
-            c.Text(t, fx, fy, size, col);
-        }
+        void Fit(string t, float fx, float fy, float size, MapColor col, float room = -1) =>
+            FitText(c, t, fx, fy, size, col, room < 0 ? x + w - px * 1.1f - fx : room);
         if (fnbCap <= 0) fnbCap = RoutePlan.DefaultMaxSpeed;
         float sp = px * 0.9f, pad = px * 1.1f, row = px * 2.0f, lh = px * 1.3f;
         // the route info: the big figures, the burn / coast / brake timeline, then one row per subject (rows from the
@@ -354,7 +404,7 @@ public static class PlanPanel
         var tiles = Tiles(p, snap);
         var rows = InfoRows(p, snap);
         bool timeline = p.First.HasBurnPlan;
-        float tileH = px * 2.9f, rh = lh * 1.02f;
+        float rh = InfoRowH(px);
         float h = Fixed(px, legLimits != null, timeline);
         while (rows.Count > 3 && h + rows.Count * rh > screenH - px * 2) rows.RemoveAt(rows.Count - 1);
         h += rows.Count * rh;
@@ -452,36 +502,7 @@ public static class PlanPanel
         // the route info: the big figures in a row of tiles
         c.Rect(x + pad, ty - px * 0.4f, w - pad * 2, 1, Dim.WithAlpha(0.4f));
         ty += px * 0.2f;
-        if (tiles.Count > 0)
-        {
-            float tg = px * 0.5f, tw = (w - pad * 2 - tg * (tiles.Count - 1)) / tiles.Count;
-            for (int i = 0; i < tiles.Count; i++)
-            {
-                float tx = x + pad + i * (tw + tg);
-                c.Rect(tx, ty, tw, tileH - px * 0.4f, Dim.WithAlpha(0.08f));
-                c.Rect(tx, ty, Math.Max(2f, px / 8f), tileH - px * 0.4f, tiles[i].Col.WithAlpha(0.8f));
-                Fit(tiles[i].Label, tx + px * 0.5f, ty + px * 0.25f, sp * 0.7f, Dim, tw - px * 0.8f);
-                Fit(tiles[i].Value, tx + px * 0.5f, ty + px * 1.05f, px * 1.1f, tiles[i].Col, tw - px * 0.8f);
-            }
-        }
-        ty += tileH;
-        if (timeline)
-        {
-            var f = p.First;
-            PanelStyle.TimeBar(c, new Box(x + pad, ty, w - pad * 2, 0), px / 12f, sp * 0.95f, f.BurnTime, f.CoastTime, f.BrakeTime, p.Legs.Count > 1 ? "LEG 1 " : "ETA ");
-            ty += PanelStyle.TimeBarH(sp * 0.95f);
-        }
-        ty += px * 0.3f;
-        // then label / value rows: the labels in one column, the values beside them
-        float rlw = 0, rsp = sp * 0.92f;
-        foreach (var r in rows) rlw = Math.Max(rlw, c.TextWidth(r.Label, rsp * 0.9f));
-        rlw = Math.Min(rlw, (w - pad * 2) * 0.32f) + px * 0.8f;
-        foreach (var r in rows)
-        {
-            if (r.Label.Length > 0) Fit(r.Label, x + pad, ty + rsp * 0.05f, rsp * 0.9f, r.Col.Equals(MapTheme.Current.Warn) ? r.Col : Dim, rlw - px * 0.4f);
-            Fit(r.Value, x + pad + rlw, ty, rsp, r.Col);
-            ty += rh;
-        }
+        DrawInfo(c, x + pad, ty, w - pad * 2, px, tiles, timeline ? p.First : null, p.Legs.Count > 1, rows);
         // COPY GPS LIST and EDIT TEXT, then CLOSE: each row fills the panel, the text smaller
         // when the panel is narrow
         float by = panel.Bottom - px * 5.0f, gap = px * 0.6f, room = w - pad * 2 - gap;

@@ -16,7 +16,8 @@ is the planning. Each works without the other; with both loaded, the route plann
   water use, Nexus sector borders crossed, and detours round planets, moons, the territories hostile to you
   and (optionally) the asteroid fields and sectors you neither start nor end in.
 - **Flight info:** the route being flown in figures (destination and ETA, next point, flip, sector border, speed,
-  water), on the HUD and on the 3D Star Map's full map. The map's **FLIGHT INFO** and **SHOW ON HUD** buttons switch it.
+  water), on the HUD and on the 3D Star Map's full map, there laid out like the Route Plan. With a controller, the
+  map's cursor works these panels too: right stick to move it, A to press. The map's **FLIGHT INFO** and **SHOW ON HUD** buttons switch it.
 - **Second screen (Windows only, off by default):** the Route Plan and the flight info can each have a window on another monitor,
   with mouse and touch, from the settings' **2nd Screen** tab. They need a second monitor: with only one, no window opens.
   Each has its own **Monitor** setting, so they can stand on different monitors; the one the game is on is never used.
@@ -247,7 +248,9 @@ its own Custom Data by itself whenever it changes.
 - Anyone who can open the block can read the list in it. `wipe` (a hotbar slot) takes the list, its notes and the turn
   log out of Custom Data and forgets the route and the place where the list was loaded, which the script otherwise keeps
   in its storage. Settings and other scripts' sections stay. During a route it hands the ship back as it is, so at speed
-  you have to brake yourself. Three settings in the Config section, all off by default, do it for you:
+  you have to brake yourself. Three settings do it for you. The script puts them in the Config section of its Custom
+  Data, off (0), each under a note: change the number there and press OK. The block's readout then says which are on.
+  They stay when the list is wiped, but pasting over everything in Custom Data puts them back to 0.
   - `WipeOnArrival=1`: when the autopilot (or `throttle`) reaches the list's last point. Not at stops on the way, nor
     when you fly the last leg by hand.
   - `WipeOnDamage=25`: when 25 % of the blocks with a terminal page on the block's own grid (and at least 3) are

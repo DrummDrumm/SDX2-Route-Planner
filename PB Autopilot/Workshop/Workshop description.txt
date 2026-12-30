@@ -45,7 +45,7 @@ The script doesn't know where worlds, asteroids or other ships are: the points y
 [h2]Other commands (toolbar)[/h2]
 [list]
 [*][b]prograde[/b] / [b]retrograde[/b]: turn and hold the drives along / against your travel.
-[*][b]brake[/b]: turn retrograde, burn down to 50 m/s, then dampeners on.
+[*][b]brake[/b]: turn retrograde, burn down to 200 m/s, then drives off, dampeners on and the ship is yours. It carries on across a sector border.
 [*][b]approach [m][/b]: with a ship locked in WeaponCore, fly to 500 m (or [m]) from it, matched to its drift, and stop. Meant for a disabled ship; it doesn't steer round anything.
 [*][b]match [m][/b]: match the locked ship's speed and direction and keep the range (never under 3.5 km), until you end it.
 [*][b]throttle[/b]: you steer, it sets the drives' thrust to what the flight list's burn and flip call for.
@@ -67,6 +67,7 @@ WipeOnDamage=0    25 = wipe by itself when 25% of the ship's terminal blocks are
 WipeOnDrivesLost=0  1 = wipe by itself when every main drive is destroyed or broken (switched off or dry doesn't count)
 TurnLog=0         1 = log the turns in Custom Data for a test flight
 [/code]
+The three wipe settings are already in Custom Data, off (0): change the number and press OK, and the block's readout says which are on. Pasting over everything in Custom Data puts them back to 0, so paste the list under its tag.
 Wiping can't work once the programmable block itself is broken or without power.
 
 [h2]On the server[/h2]

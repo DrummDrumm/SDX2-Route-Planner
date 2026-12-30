@@ -1884,11 +1884,24 @@ internal static class Program
                 Check(tw.Eta > 0 && tw.Legs[1].Eta == 0, "top panel: the ETA is there with two points at one place (" + Fmt.Time(tw.Eta) + ")");
                 Check(ManualGuide.Text("Dock", 0, 3, "A", new V3(1e6, 0, 0), "B", new V3(2e6, 0, 0), V3.Zero, V3.Zero, 1e6, double.NaN, null, out _, true).EndsWith("ETA --"), "top panel: an ETA that isn't known says so");
                 var fs = new MapSnapshot { HasShip = true, ShipVel = new V3(13500, 0, 0), MaxAccel = 100, WaterRate = 1, Water = 500, WaterCap = 1000 };
-                var fi = FlightInfo.Make(tw, fs, BurnGuide.Phase.Brake, true, FlightInfo.Borders(tw, V3.Zero));
+                var fi = FlightInfo.Make(tw, fs, BurnGuide.Phase.Brake, true, FlightInfo.Borders(tw));
                 Check(fi.Status == "AUTOPILOT  BRAKE" && fi.Rows.Exists(r => r.Label == "ETA" && r.Value == Fmt.Time(tw.Eta)) && fi.Rows.Exists(r => r.Label == "Next" && r.Value == "Hygeia (1 of 3)") && fi.Rows.Exists(r => r.Label == "Border"), "flight info: destination, ETA, next point and border");
                 Check(FlightInfo.Make(null, fs, BurnGuide.Phase.None, false, null) == null, "flight info: none without a route");
                 var fc = new MeasureCanvas();
                 Check(Math.Abs(fi.Draw(fc, null, 0, 0, 500, 20).Panel.H - fi.Height(20, false)) < 0.1, "flight info: the panel's height");
+                foreach (float shH in new[] { 1080f, 520f })
+                {
+                    var pm = new MeasureCanvas(); var pu = new PanelUi(); pu.Input(pm, -1, -1, false, false, false);
+                    var ph = fi.DrawPlan(pu, 0, 80, 600, shH, 20, false);
+                    Check(ph.Panel.Bottom <= shH && pu.HasControls && pm.Find("DISTANCE", 0).X >= 0 && pm.Find("WATER LEFT", 0).X >= 0 && (shH < 1000 || pm.Find("Borders", 0).X >= 0), "flight info on the map: the Route Plan's figures and rows, inside a screen " + shH + " high");
+                }
+                {
+                    var was = MapTheme.Current; var a = fi.Detail[0].Col; bool follows = false;
+                    foreach (var th in MapTheme.All) { MapTheme.Current = th; follows |= !fi.Detail[0].Col.Equals(a); }
+                    MapTheme.Current = was;
+                    Check(follows, "flight info on the map: drawn in the theme of the moment, not the one it was worked out in");
+                }
+                Check(fi.Detail.Exists(r => r.Label == "Next point" && r.Value.StartsWith("Hygeia (1 of 3)")) && fi.Detail.Exists(r => r.Label == "Speed" && r.Value == Fmt.Speed(13500)) && !fi.Detail.Exists(r => r.Label.StartsWith("Flip")), "flight info on the map: the next point, the speed now, no flip while braking");
                 string stopT = ManualGuide.StopText(1000, 10, out string stopS);
                 Check(stopT.StartsWith("to a stop") && stopT.Contains("about " + Fmt.Time(100)) && !ManualGuide.StopText(1000, 0, out _).Contains("about") && stopS.Contains("full stop"), "top panel: the autopilot's full stop");
                 Check(FlightList.Status("[A Status]\nscript=Route Autopilot\nstate=brake\npoint=0\n", out string brSt, out _) && brSt == "brake", "top panel: the script's brake state is read");
@@ -2103,18 +2116,36 @@ internal static class Program
                 if (sfx == "") wb.Save(Path.Combine(outDir, "second-" + ww + "x" + wh + ".png"), ImageFormat.Png);
             }
             // the route in flight, as on the full map (with its buttons) and on the HUD
-            using (var fb = new Bitmap(1100, 480))
+            using (var fb = new Bitmap(1240, 640))
             using (var fg = Graphics.FromImage(fb))
             {
                 fg.Clear(Color.FromArgb(8, 12, 18));
                 var fl = FlightList.Parse("top 20000\nGPS:1 stop Hygeia:5000000:0:0:\nGPS:2 through 900 Detour 1 of 11 - Achilles:5000000:400000:0:\nGPS:3 stop Achilles:5000000:400000:40000000:\n");
                 var fs = new MapSnapshot { HasShip = true, ShipVel = new V3(13500, 0, 0), MaxAccel = 40, WaterRate = 20, Water = 400000, WaterCap = 500000 };
                 var fp = AutopilotPath.Make(fl, 0, V3.Zero, fs.ShipVel, 40, 50000);
-                var ff = FlightInfo.Make(fp, fs, BurnGuide.Phase.Burn, true, FlightInfo.Borders(fp, V3.Zero));
+                var ff = FlightInfo.Make(fp, fs, BurnGuide.Phase.Burn, true, FlightInfo.Borders(fp));
+                // the same border crossing reads the same distance in the Route Plan and in Flight Info (on a curved
+                // route Flight Info once measured along straight lines between the points: 6,206 km against 6,259 km)
+                var cw = new List<Waypoint> { new Waypoint { Name = "Hygeia", Pos = new V3(5000000, 0, 0), User = true }, new Waypoint { Name = "Achilles", Pos = new V3(5000000, 400000, 0), User = true } };
+                var cp = RoutePath.Make("Far", V3.Zero, new V3(5000000, 400000, 40000000), fs.ShipVel, 40, 50000, cw, 0, curved: true);
+                var ci = FlightInfo.Make(cp, fs, BurnGuide.Phase.Burn, false, FlightInfo.Borders(cp));
+                bool BorderRow(PlanPanel.InfoRow r) => r.Value.Contains(" → ") && r.Value.Contains(" @ ");
+                var planB = PlanPanel.InfoRows(cp, fs).FindAll(BorderRow).ConvertAll(r => r.Value);
+                var infoB = ci.Detail.FindAll(BorderRow).ConvertAll(r => r.Value);
+                Check(cp.Curved && cp.Legs.Exists(g => g.Curved) && planB.Count > 0 && string.Join("|", planB) == string.Join("|", infoB),
+                    "Flight Info's border rows read as the Route Plan's on a curved route (" + string.Join(", ", planB) + " / " + string.Join(", ", infoB) + ")");
+                var compact = ci.Rows.Find(r => r.Label == "Border").Value ?? "";
+                Check(planB.Count > 0 && compact.Contains(planB[0].Substring(planB[0].LastIndexOf(" @ ") + 3) + "  "),
+                    "the ROUTE IN FLIGHT panel gives the first border at the same distance along the route (" + compact + ")");
+                // flown by the autopilot block (legs made for the cues, which skip the borders): found on the line flown
+                var fb0 = FlightInfo.Borders(fp);
+                bool onLine = fb0.Count > 0;
+                foreach (var x in fb0) onLine &= fp.Legs.Exists(g => g.Nearest(x.Pos, out _) < 1) && SystemData.SectorAt(x.Pos) == x.To;
+                Check(onLine, "Flight Info finds the autopilot route's borders on the line it flies (" + fb0.Count + ")");
                 var fc = new GdiMapCanvas(fg); var fu = new PanelUi();
                 fu.Input(fc, -1, -1, false, false, false);
-                ff.Draw(fc, fu, 20, 20, 20 * FlightInfo.WidthPx, 20, true);
-                ff.Draw(fc, null, 560, 20, 17 * FlightInfo.WidthPx, 17);
+                ff.DrawPlan(fu, 20, 20, 600, 640, 20, true);
+                ff.Draw(fc, null, 680, 20, 17 * FlightInfo.WidthPx, 17);
                 fb.Save(Path.Combine(outDir, "flight-info" + sfx + ".png"), ImageFormat.Png);
             }
         }

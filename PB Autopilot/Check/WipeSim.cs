@@ -106,14 +106,71 @@ namespace PbCheck
         const string Other = "[Radar]\nrange=5\n\n\n  note=a\n";
         static readonly Vector3D Home = new Vector3D(777123, 777456, 777789);
 
+        /// <summary>brake's end, and what a reload or a sector transfer does to a hotbar command under way.</summary>
+        static void Brake(Action<bool, string> check)
+        {
+            Func<Ship, bool> free = x => !x.Override && !(x.Drive.Vals.ContainsKey("ThrustOverridePercentage") && (float)x.Drive.Vals["ThrustOverridePercentage"] > 0);
+            Func<Ship, bool> burning = x => x.Override && (float)x.Drive.Vals["ThrustOverridePercentage"] > 0;
+            // the drives push along +Z, so a ship going along -Z is lined up to brake. real: how fast it moves, shown: what the game says
+            var p = Vector3D.Zero;
+            Action<Ship, double, double, int> go = (x, real, shown, n) => { for (int i = 0; i < n; i++) { p += new Vector3D(0, 0, -real / 6); x.At(p, new Vector3D(0, 0, -shown)); x.Run(); } };
+
+            var s = new Ship(""); go(s, 1000, 1000, 6); s.Run("brake"); go(s, 1000, 1000, 6);
+            check(burning(s) && !(bool)s.Seat.Vals["DampenersOverride"], "brake: burning at 1 km/s, dampeners off");
+            for (double v = 960; v > 205; v -= 43) go(s, v, v, 1);
+            bool on = burning(s); go(s, 190, 190, 1);
+            check(on && free(s) && (bool)s.Seat.Vals["DampenersOverride"] && s.Data.Contains("state=stopped"), "brake at 26 g: on until 200 m/s, then drives and gyros let go, dampeners on, the ship handed back");
+            go(s, 100, 100, 20); check(free(s), "brake: and it stays off");
+            s = new Ship(""); go(s, 5000, 100, 6); s.Run("brake"); go(s, 5000, 100, 20);
+            check(burning(s), "brake: 5 km/s that the game shows as 100 m/s isn't slow: it burns on");
+
+            // a sector border on the way
+            s = new Ship(""); go(s, 3000, 1000, 6); s.Run("brake"); go(s, 3000, 1000, 6); s.Save(); s.Load(); go(s, 2900, 1000, 6);
+            check(burning(s) && s.Data.Contains("state=brake"), "brake across a sector border: carries on");
+            go(s, 180, 180, 3); check(free(s) && (bool)s.Seat.Vals["DampenersOverride"], "brake across a sector border: ends under 200 m/s, nothing left on");
+            s = new Ship(""); go(s, 3000, 1000, 6); s.Run("brake"); go(s, 3000, 1000, 6); s.Save();
+            s.Drive.Vals["IsFunctional"] = false; s.Load(); go(s, 3000, 1000, 10); s.Save(); s.Load(); go(s, 3000, 1000, 10); s.Drive.Vals["IsFunctional"] = true; go(s, 3000, 1000, 6);
+            check(burning(s), "brake across a border, the drives there only after a while: carries on then");
+            s.Save(); s.Drive.Vals["IsFunctional"] = false; s.Load(); go(s, 3000, 1000, 5); s.Drive.Vals["IsFunctional"] = true; s.Run("manual"); go(s, 3000, 1000, 6);
+            check(free(s), "manual while it looks for the blocks: let go, and it doesn't start again");
+            s = new Ship(""); go(s, 900, 900, 6); s.Run("retrograde"); go(s, 900, 900, 6); on = s.Override; s.Save(); s.Load(); go(s, 900, 900, 6);
+            check(on && free(s), "retrograde across a sector border: the gyros are let go");
+            s = new Ship(List); s.Run("", 2); s.Run("go", 20); on = s.Override; s.Save(); s.Load(); s.Run("", 6);
+            check(on && s.Override && s.Data.Contains("state=flying"), "a route across a sector border: carries on");
+            s.Save(); s.Data = ""; s.Load(); s.Run("", 6); check(free(s), "a route whose list is gone after a reload: let go");
+
+            // left on by an older version, which forgot a brake at the border
+            s = new Ship(""); s.Storage = "0|0|0|0|0|0"; s.Gyro.Vals["GyroOverride"] = true; s.Drive.Vals["ThrustOverridePercentage"] = 1f; s.Load(); go(s, 900, 900, 6);
+            bool left = burning(s); s.Run("manual"); check(left && free(s), "overrides left on: not touched by themselves, let go by manual");
+        }
+
         public static void Run(Action<bool, string> check)
         {
+            Brake(check);
             const string tag = "[Nav Flight List]", log = "[Nav Log]";
             string empty = tag + "\n" + Program.PasteNote + "\n";
             check(Program.Wiped(empty + List + "\n[Nav Config]\nTurnLog=1\n\n" + log + "\npt=1 Alpha\n" + Other, tag, log) == empty + "\n[Nav Config]\nTurnLog=1\n\n" + Other,
                 "wipe: the list, its notes and the turn log go; the settings and other scripts' sections keep every line");
             check(Program.Wiped(List, tag, log) == empty + "" && Program.Wiped(empty, tag, log) == empty, "wipe: a list with no tag goes too; nothing there, nothing changes");
             check(!Program.Wiped("[Flight List]\n" + List, tag, log).Contains("GPS:") && !Program.Wiped((empty + List).Replace("\n", "\r\n"), tag, log).Contains("GPS:"), "wipe: an unnamed list tag and Windows line ends");
+
+            // the settings put in Custom Data, there to edit
+            const string cfg = "[Nav Config]"; string full = Program.WipeLines(empty + List, cfg);
+            check(full.StartsWith(empty + List) && full.Contains("\n[Nav Config]\n#") && full.Contains("\nWipeOnArrival=0\n") && full.Contains("\nWipeOnDamage=0\n") && full.Contains("\nWipeOnDrivesLost=0\n"), "wipe settings: put in a new Config section, off, the list untouched");
+            check(Program.WipeLines(full, cfg) == full && Program.WipeLines(full.Replace("Damage=0", "Damage=40"), cfg) == full.Replace("Damage=0", "Damage=40"), "wipe settings: once there they are left alone");
+            string some = Program.WipeLines("[Nav Config]\nWipeOnDamage=30\nMaxSpeed=9\n\n" + Other, cfg);
+            check(some.StartsWith("[Nav Config]\nWipeOnDamage=30\nMaxSpeed=9\n#") && some.EndsWith("WipeOnDrivesLost=0\n\n" + Other) && !some.Contains("WipeOnDamage=0"), "wipe settings: only the missing ones are added to a section that is there; other sections keep every line");
+            var e = new Ship(""); e.At(Home, Vector3D.Zero); e.Run("", 2);
+            check(e.Data.Contains("WipeOnArrival=0") && !e.Text.Contains("Wipes the list"), "wipe settings: there after the first run, all off");
+            e.Paste(List); e.Run("", 2);
+            e.Data = e.Data.Replace("WipeOnArrival=0", "WipeOnArrival=on").Replace("WipeOnDamage=0", "WipeOnDamage=40 %").Replace("WipeOnDrivesLost=0", "WipeOnDrivesLost=1   note"); e.Run("go", 13);
+            check(e.Text.Contains("Wipes the list: on arrival, at 40% damage, with the main drives lost"), "wipe settings: edited just before go, the readout says so");
+            e.Run("wipe", 3); check(e.Clean && e.Data.Contains("WipeOnDamage=40 %") && e.Data.Contains("WipeOnArrival=on"), "wipe settings: they stay as set after a wipe");
+            e.Load(); e.Run("", 13); check(e.Text.Contains("at 40% damage"), "wipe settings: and after a reload");
+            e.Me.Vals["CustomName"] = "Helm"; e.Run("", 13); check(e.Text.Contains("at 40% damage") && e.Data.Split(new[] { "WipeOnDamage" }, StringSplitOptions.None).Length == 2, "wipe settings: and after the block is renamed");
+            e.Data = List; e.Run("", 13); check(e.Data.Contains("Omega") && e.Data.Contains("WipeOnDamage=0") && !e.Text.Contains("Wipes the list"), "wipe settings: pasted over, they come back off");
+            e = new Ship(List); e.At(Home, Vector3D.Zero); e.Run("", 2); e.Run("go", 20); e.Data = e.Data.Replace("WipeOnArrival=0", "WipeOnArrival=1"); e.Run("manual", 13);
+            check(e.Text.Contains("Wipes the list: on arrival"), "wipe settings: an edit right before a command that writes the status isn't missed");
 
             // flying it
             var s = new Ship(""); s.At(Home, Vector3D.Zero); s.Run();

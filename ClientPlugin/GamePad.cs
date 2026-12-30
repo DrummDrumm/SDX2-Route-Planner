@@ -176,6 +176,23 @@ internal static class GamePad
 
     private static float Axis(IMyInput i, MyJoystickAxesEnum a) => i.GetJoystickAxisStateForGameplay(a);
 
+    /// <summary>LT or RT is pulled.</summary>
+    public static bool AnyTrigger
+    {
+        get
+        {
+            try
+            {
+                var i = MyInput.Static;
+                if (i == null || !i.IsJoystickConnected()) return false;
+                // XInput's own axes, or the shared Z axis of an older pad
+                return Math.Max(Math.Max(Axis(i, MyJoystickAxesEnum.ZLeft), Axis(i, MyJoystickAxesEnum.ZRight)),
+                    Math.Max(Axis(i, MyJoystickAxesEnum.Zneg), Axis(i, MyJoystickAxesEnum.Zpos))) > 0.4f;
+            }
+            catch { return false; }
+        }
+    }
+
     /// <summary>A controller button went down this update, read from the button itself.</summary>
     public static bool New(MyJoystickButtonsEnum b)
     {

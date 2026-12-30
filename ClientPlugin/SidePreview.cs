@@ -1264,7 +1264,7 @@ internal static class SidePreview
             bool byPb = PbRoute.Flying;
             var p = byPb ? PbRoute.CuePath(Snap.ShipPos, Snap.ShipVel, Snap.MaxAccel, Snap.MaxSpeed) : Path;
             if (p == null || p.Legs.Count == 0) return null;
-            if (now - bordersAt > 1 || now < bordersAt) { bordersAt = now; borders = FlightInfo.Borders(p, Snap.ShipPos); }
+            if (now - bordersAt > 1 || now < bordersAt) { bordersAt = now; borders = FlightInfo.Borders(p); }
             return info = FlightInfo.Make(p, Snap, StepNow(p, byPb).Phase, byPb, borders);
         }
     }

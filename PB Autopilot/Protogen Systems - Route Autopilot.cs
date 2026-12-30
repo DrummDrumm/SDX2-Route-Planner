@@ -18,7 +18,7 @@
 // TAGS
 //  The sections of this block's Custom Data are tagged with the block's own name. A block named  Nav  uses
 //     [Nav Flight List]   the flight list (a list at the very top, above any tag, is read too)
-//     [Nav Config]        the optional settings
+//     [Nav Config]        the optional settings (the script puts the wipe settings there, off)
 //     [Nav Log]           the turn log, when it is turned on (TurnLog=1)
 //     [Nav Status]        four lines the script writes when they change: that it is this script, its state, and
 //                         which point of the list it is flying to. Nothing reads it but you, and (if you run it)
@@ -79,7 +79,7 @@
 //    "manual", the route held, and it doesn't take the ship back. Run  go  to fly on from where you are, or
 //    manual  to leave it off. The argument  manual  while flying ends it at once. A hotbar
 //    turn or full stop ends on any input. The argument  brake  first turns retrograde and burns the ship down to
-//    50 m/s, then switches the dampeners on (they stop the rest) and hands back.
+//    200 m/s, then lets go of the drives and gyros, switches the dampeners on (they stop the rest) and hands back.
 //  - Where it starts:  go  flies on from where the ship is on the list. While you fly by hand the script counts the
 //    points you reach and leave (within the point's reach, or a quarter of the shorter leg beside it up to 25 km), and
 //    on  go  it also looks which leg the ship is on, for points passed wide or while the block was off. Points are done
@@ -89,7 +89,10 @@
 //  - Hotbar turns (no route needed; they take over from a route being flown):
 //      prograde    turn the drives' push along your travel (the ship's forward pointing where you're going) and hold
 //      retrograde  turn it against your travel (ready to brake) and hold
-//      brake       retrograde full stop: turn retrograde, burn at full thrust until under 50 m/s, then dampeners on
+//      brake       retrograde full stop: turn retrograde, burn at full thrust until under 200 m/s, then drives and
+//                  gyros let go, dampeners on, and the ship is yours. It carries on across a sector border
+//    A hold (and approach, match) ends at a sector border or a reload: you have the ship. manual also lets go of drives
+//    and gyros left on override.
 //    A hold lasts until you touch the controls or run manual; brake also ends when stopped. Running the same
 //    argument again turns it off.
 //  - Hotbar approach (no route needed): lock a ship in WeaponCore, then run
@@ -143,6 +146,8 @@
 //      LowWater=1        0 = off. On a route, when the tanks are down to about what stopping from the ship's speed
 //                        burns (learned from what the drives use as they burn), it brakes to rest there and then,
 //                        rather than fly on and run dry at speed
+//    The three wipe settings are put in the Config section for you, off, with a note over each: change the number in
+//    Custom Data and press OK. The block's readout then says which are on. A line taken out comes back as 0 (off).
 //      WipeOnArrival=0   1 = when the autopilot (or throttle) finishes the list at its last point, wipe it as  wipe  does.
 //                        Not at the stops on the way, nor when you fly the last leg by hand: run  wipe  then
 //      WipeOnDamage=0    a percentage, as 25: wipe the list by itself when that share of this grid's blocks with a
@@ -228,6 +233,34 @@ public static string Arrange(string cd, string header) // public: the sim checks
     return header + "\n" + PasteNote + "\n" + list + (rest.Count > 0 ? "\n" + string.Join("\n", rest) : "");
 }
 
+// Custom Data with the wipe settings in its Config section, off, each under a note, so they are there to edit. Those
+// already there stay as they are; the section is added at the end when there is none.
+static readonly string[] WipeKeys = { "WipeOnArrival", "WipeOnDamage", "WipeOnDrivesLost" };
+static readonly string[] WipeNotes = {
+    "# 1 = wipe the flight list when the autopilot reaches its last point, 0 = off",
+    "# wipe it when this % of the ship's blocks is lost: 5 to 95, 0 = off",
+    "# 1 = wipe it when every main drive is lost, 0 = off" };
+public static string WipeLines(string cd, string header) // public: the sim checks call it
+{
+    var lines = new List<string>(cd.Replace("\r\n", "\n").Split('\n'));
+    var has = new bool[WipeKeys.Length]; bool inside = false; int first = 0, end = -1; // first: the first Config section is being read; end: its last line with text
+    for (int i = 0; i < lines.Count; i++)
+    {
+        var t = lines[i].Trim();
+        if (t.StartsWith("[")) { inside = t == header; if (inside) first++; }
+        if (!inside || t.Length == 0) continue;
+        if (first == 1) end = i;
+        int eq = t.IndexOf('='), k = eq < 1 ? -1 : Array.IndexOf(WipeKeys, t.Substring(0, eq).Trim());
+        if (k >= 0) has[k] = true;
+    }
+    var add = new List<string>();
+    for (int k = 0; k < has.Length; k++) if (!has[k]) { add.Add(WipeNotes[k]); add.Add(WipeKeys[k] + "=0"); }
+    if (add.Count == 0) return cd;
+    if (end < 0) return Merge(cd, header + "\n" + string.Join("\n", add), header);
+    lines.InsertRange(end + 1, add);
+    return string.Join("\n", lines);
+}
+
 // why there is no flight list to fly: nothing there, or a list made for another script
 string NoList(string cd)
 {
@@ -260,8 +293,10 @@ int idx, runs;
 Vector3D legStart, handPos; double handAt = -1, near = double.MaxValue; int nearIdx = -1;
 bool done; // the list was flown to its end: the next go flies it again from its first point
 double time, routeMax = 50000, startedAt, thrustCap = 1, brakeCap = 1;
-// FULL STOP hands over to the dampeners below this speed (m/s)
+// the end of a route (and a wait go stop) hands over to the dampeners below this speed (m/s)
 const double DampenBelow = 50;
+// the hotbar brake (and the stop at low water) hands the ship back, dampeners on, below this one
+const double BrakeTo = 200;
 int turnTicks; // runs in a row with turn input (a lone mouse jump, as when a menu opens, isn't a takeover)
 // the pilot's hands on a route: when the input began (-1: none) and was last seen; held TakeoverAfter s, it pauses
 double handStart = -1, lastInput, takeoverAfter = 2, noDrv = -1;
@@ -304,19 +339,51 @@ public Program()
     {
         int.TryParse(s[2], out idx);
         legStart = s.Length >= 6 ? new Vector3D(Nav.D(s[3]), Nav.D(s[4]), Nav.D(s[5])) : Me.CubeGrid.WorldVolume.Center;
-        if (s[1] == "1" && ReadRoute(Me.CustomData, false) && Blocks()) { flying = true; state = "flying"; msg = "Resumed"; startedAt = -10; }
-        else if (s[1] == "2" && ReadRoute(Me.CustomData, false)) { paused = true; state = "manual"; msg = "Pilot took the controls"; }
-        else if (s[1] == "3" && ReadRoute(Me.CustomData, false) && Blocks()) { throttling = true; state = "throttle"; msg = "Resumed: matching the recommended burn"; startedAt = -10; }
-        // not flying: the same list as then is still at the point the ship had got to
-        else if (s[1] == "0" && s[0] == Nav.Sum(ListText(Me.CustomData))) ReadRoute(Me.CustomData, false);
+        ReadSettings(Me.CustomData); // (DriveGroup: which drives to look up)
+        if (s[1] == "0") { if (s[0] == Nav.Sum(ListText(Me.CustomData))) ReadRoute(Me.CustomData, false); } // not flying: the same list as then is still at the point the ship had got to
+        else { resume = s[1]; Resume(); }
     }
-    Runtime.UpdateFrequency = flying || throttling ? UpdateFrequency.Update10 : UpdateFrequency.Update100;
+    Runtime.UpdateFrequency = flying || throttling || resume != null ? UpdateFrequency.Update10 : UpdateFrequency.Update100;
 }
 
-// hotbar turns aren't resumed
+// What was going on when the script was stopped by a reload or a Nexus sector transfer: 1 a route, 2 a route the pilot
+// took over, 3 throttle, 4 brake, 5 another hotbar turn, approach or match. The drives and gyros come back with the
+// overrides they had, so it is either carried on (1, 3, 4) or they are let go (5, or a list that can't be read any
+// more). Tried again for 20 s while the ship's blocks aren't there yet.
+string resume;
+void Resume()
+{
+    string how = resume;
+    bool list = ReadRoute(Me.CustomData, false);
+    if (how == "2") { resume = null; if (list) { paused = true; state = "manual"; msg = "Pilot took the controls"; } return; }
+    if (!Blocks())
+    {
+        if (time < 20) { state = "waiting"; msg = "Reloaded, looking for the ship's blocks: " + msg; return; }
+        resume = null; Release("error", msg, false); return;
+    }
+    resume = null; state = "idle";
+    if (how == "4") { Turn("brake"); if (flying) msg = "Resumed: retrograde full stop"; }
+    else if (how == "1" && list) { mode = "route"; flying = true; state = "flying"; msg = "Resumed"; startedAt = -10; }
+    else if (how == "3" && list) { throttling = true; state = "throttle"; msg = "Resumed: matching the recommended burn"; startedAt = -10; }
+    else Release("override", "Ended by a reload or sector change: you have the ship", false);
+}
+
+/// <summary>Not flying anything, and manual or stop is run: gyros and drives left on override (by an older version of this script,
+/// say) are let go too.</summary>
+void LetGo()
+{
+    string was = msg;
+    Blocks();
+    bool on = false;
+    foreach (var gy in gyros) on |= gy.GyroOverride;
+    foreach (var t in drives) on |= t.ThrustOverridePercentage > 0;
+    msg = was;
+    if (on) Release("override", "Overrides let go: you have the ship", false);
+}
+
 public void Save()
 {
-    Storage = Nav.Sum(listSig) + "|" + (flying && mode == "route" ? "1" : paused ? "2" : throttling ? "3" : "0") + "|" + (done ? 0 : idx)
+    Storage = Nav.Sum(listSig) + "|" + (resume ?? (flying ? mode == "route" ? "1" : mode == "brake" ? "4" : "5" : paused ? "2" : throttling ? "3" : "0")) + "|" + (done ? 0 : idx)
         + "|" + N(legStart.X, "0") + "|" + N(legStart.Y, "0") + "|" + N(legStart.Z, "0");
 }
 
@@ -346,12 +413,17 @@ public void Main(string arg, UpdateType source)
     Tags(); // (a string compare unless the block was renamed)
     Watch();
     arg = (arg ?? "").Trim().ToLowerInvariant();
+    if (resume != null)
+    {
+        if (arg.Length > 0) { resume = null; Blocks(); Release("override", "", false); } // a command comes before what was going on
+        else Resume();
+    }
     if (arg == "throttle") { if (throttling) Release("override", "Throttle off", false); else ThrottleOn(); }
     else if (arg.Length > 0 && throttling) Release("override", "Throttle off", false); // any other command takes over from it
     if (arg == "throttle") { } // done above
-    else if (arg == "manual") { if (flying || paused) Release("override", paused ? "Manual control confirmed" : "Manual control from the hotbar", false); }
+    else if (arg == "manual") { if (flying || paused) Release("override", paused ? "Manual control confirmed" : "Manual control from the hotbar", false); else LetGo(); }
     else if (arg == "wipe") Wipe("Wiped");
-    else if (arg == "stop" || arg == "off") Release("stopped", "Stopped by command", false);
+    else if (arg == "stop" || arg == "off") { if (!flying && !paused) LetGo(); Release("stopped", "Stopped by command", false); }
     else if (arg == "go" || arg == "engage" || arg.StartsWith("go "))
     {
         // go: fly on from where the ship is on the list (its first point when none is behind it). go 3: start at point 3
@@ -382,6 +454,8 @@ public void Main(string arg, UpdateType source)
     var cd = Me.CustomData;
     if (!ReferenceEquals(cd, lastCd) && cd != lastCd)
     {
+        var with = WipeLines(cd, ConfigHeader);
+        if (with != cd) { Me.CustomData = with; cd = with; }
         lastCd = cd; ReadSettings(cd); Orders(cd);
         // the turn log off: a log left in Custom Data is taken out (every write sends all of Custom Data to players near the ship)
         if (!logOn)
@@ -417,6 +491,9 @@ string Readout()
          + (flying && mode == "match" ? "\nRange " + Nav.Km(last.Dist) + "  speed against it " + Nav.Speed(last.SpeedNow) : "")
          + (flying && mode != "route" && mode != "approach" && mode != "match" ? "\n" + Nav.Speed(last.SpeedNow) : "")
          + (thrustCap < 0.995 || brakeCap < 0.995 ? "\nThrust cap " + (thrustCap * 100).ToString("0") + "% burn, " + (brakeCap * 100).ToString("0") + "% brake" : "")
+         + (wipeOnArrival || wipeOnDamage > 0 || wipeOnDrives ? "\nWipes the list:" + (wipeOnArrival ? " on arrival" : "")
+            + (wipeOnDamage > 0 ? (wipeOnArrival ? "," : "") + " at " + wipeOnDamage.ToString("0") + "% damage" : "")
+            + (wipeOnDrives ? (wipeOnArrival || wipeOnDamage > 0 ? "," : "") + " with the main drives lost" : "") : "")
          + "\n\nRun: manual | go | prograde | retrograde | brake | approach | match | wipe\nLast run " + Runtime.LastRunTimeMs.ToString("0.000") + " ms");
 }
 
@@ -466,6 +543,15 @@ bool ReadRoute(string cd, bool reset)
     return true;
 }
 
+// a setting's figure: "25", "25%", "on", or with a note after it ("1   brakes to rest when ...")
+static double Setting(string s)
+{
+    s = s.Trim().ToLowerInvariant();
+    int sp = s.IndexOfAny(new[] { ' ', '\t' });
+    if (sp > 0) s = s.Substring(0, sp);
+    return s == "on" || s == "yes" || s == "true" ? 1 : Nav.D(s.TrimEnd('%'));
+}
+
 void ReadSettings(string cd)
 {
     bool inside = false;
@@ -476,7 +562,7 @@ void ReadSettings(string cd)
         if (line.StartsWith("[")) { inside = line == ConfigHeader; continue; }
         int eq = line.IndexOf('=');
         if (!inside || eq < 1) continue;
-        string k = line.Substring(0, eq).Trim(); double v = Nav.D(line.Substring(eq + 1).Trim());
+        string k = line.Substring(0, eq).Trim(); double v = Setting(line.Substring(eq + 1));
         if (k == "DriveGroup") { driveGroup = line.Substring(eq + 1).Trim(); continue; }
         if (k == "TurnRate" && v > 0.05) settings.TurnRate = Math.Min(v, 3);
         else if (k == "BrakeMargin" && v > 0.2) settings.BrakeMargin = Math.Min(v, 0.95);
@@ -788,8 +874,8 @@ void Fly()
     }
     else if (mode != "route")
     {
-        // FULL STOP: under DampenBelow the dampeners finish the stop (drives off, dampeners on, pilot has the ship)
-        if (mode == "brake" && v.Length() < DampenBelow) { Release("stopped", "Under " + DampenBelow.ToString("0") + " m/s: dampeners on", true); return; }
+        // brake: under BrakeTo the dampeners finish the stop (drives off, dampeners on, pilot has the ship)
+        if (mode == "brake" && velocity.Under(BrakeTo, c.GetShipVelocities().LinearVelocity)) { Release("stopped", "Under " + BrakeTo.ToString("0") + " m/s: dampeners on, you have the ship", true); return; }
         last = Nav.Face(mode, v, g, drive, aFull, settings);
         if (last.Arrived) { Release("stopped", mode == "brake" ? "Stopped: dampeners on" : "Too slow to tell " + mode + " (under 1 m/s)", mode == "brake"); return; }
     }
@@ -888,8 +974,7 @@ void Log(string line, bool write)
     if (!write) return;
     var sb = new StringBuilder(LogHeader).Append('\n');
     foreach (var l in turnLog) sb.Append(l).Append('\n');
-    Me.CustomData = Merge(Me.CustomData, sb.ToString(), LogHeader);
-    lastCd = Me.CustomData;
+    Put(Merge(Me.CustomData, sb.ToString(), LogHeader));
 }
 
 /// <summary>Lets go of everything; dampeners back on when it stopped by itself (arrived or an error).</summary>
@@ -1116,8 +1201,15 @@ void WriteStatus()
         + "\npoint=" + (route.Count > 0 ? idx + 1 : 0) + "\npoints=" + route.Count;
     if (st == statusWas) return;
     statusWas = st;
-    Me.CustomData = Merge(Me.CustomData, StatusHeader + "\n" + st, StatusHeader);
-    lastCd = Me.CustomData;
+    Put(Merge(Me.CustomData, StatusHeader + "\n" + st, StatusHeader));
+}
+
+// Writes Custom Data. An edit of the pilot's not read yet (made since the last run) still counts as new after it
+void Put(string cd)
+{
+    bool seen = Me.CustomData == lastCd;
+    Me.CustomData = cd;
+    if (seen) lastCd = Me.CustomData;
 }
 
 // Custom Data without the section under header (its tag line and every line to the next tag); null when it has none
@@ -1992,6 +2084,17 @@ public static class Nav
         readonly List<Vector3D> pos = new List<Vector3D>();
         readonly List<double> at = new List<double>();
         public void Reset() { pos.Clear(); at.Clear(); }
+        /// <summary>Really slower than limit: the game's own speed says so, and how far the ship moved since the last run
+        /// bears it out (Flip and Burn moves a ship faster than the game's speed shows). Update's speed is an average
+        /// over 2 s, well behind on a ship that brakes hard.</summary>
+        public bool Under(double limit, Vector3D physics)
+        {
+            double sp = physics.Length(); int n = at.Count;
+            if (sp >= limit) return false;
+            if (sp < 50) return true;
+            double dt = n > 1 ? at[n - 1] - at[n - 2] : 0;
+            return dt > 0.01 && (pos[n - 1] - pos[n - 2]).Length() / dt < limit * 1.25;
+        }
         public Vector3D Update(Vector3D p, Vector3D physics, double t)
         {
             pos.Add(p); at.Add(t);

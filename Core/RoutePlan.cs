@@ -152,6 +152,7 @@ public sealed class RoutePlan
         TargetSector = SystemData.SectorAt(Target);
         StationAtTarget = SystemData.StationNear(Target, 200e3);
         SolveBurn();
+        crossingsFound = false; Crossings.Clear();
         if (forCue) return;
         FindCrossings();
         FindHazards();
@@ -346,8 +347,20 @@ public sealed class RoutePlan
     }
 
     /// <summary>Sector changes along the line, sampled every ~1/600 of its length (and at least every 25 km).</summary>
+    /// <summary>
+    /// The sector borders the leg crosses: <see cref="Crossings"/>, worked out the first time they are asked for on a leg
+    /// made for the cues (which skips them). Flight Info lists these, so its border distances are the Route Plan's.
+    /// </summary>
+    public List<Crossing> BordersCrossed()
+    {
+        if (!crossingsFound) FindCrossings();
+        return Crossings;
+    }
+    private bool crossingsFound;
+
     private void FindCrossings()
     {
+        crossingsFound = true;
         Crossings.Clear();
         if (Distance < 1) return;
         int n = (int)Math.Min(4000, Math.Max(600, Distance / 25e3));

@@ -35,6 +35,7 @@ namespace SDX2_RoutePlanner
 
         private const BindingFlags Any = BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic;
         private static FieldInfo statControlsField, bindingsField, builderField;
+        private static readonly Dictionary<string, FieldInfo> controlFields = new Dictionary<string, FieldInfo>();
 
         private static List<MyTuple<string, Vector4, bool>> Areas()
         {
@@ -59,10 +60,10 @@ namespace SDX2_RoutePlanner
                         string background = null, first = null;
                         foreach (var b in bindings)
                         {
-                            if (bindingControl == null) { var t = b.GetType(); bindingControl = t.GetField("Control", Any); bindingStyle = t.GetField("Style", Any); }
-                            var control = bindingControl?.GetValue(b) as IMyStatControl;
+                            var t = b.GetType();
+                            var control = t.GetField("Control", Any)?.GetValue(b) as IMyStatControl;
                             if (control == null || control.GetType().Name.IndexOf("Text", StringComparison.Ordinal) >= 0) continue;
-                            if (bindingStyle?.GetValue(b) is MyObjectBuilder_ImageStatVisualStyle image)
+                            if (t.GetField("Style", Any)?.GetValue(b) is MyObjectBuilder_ImageStatVisualStyle image)
                             {
                                 string tex = image.Texture.String;
                                 first ??= tex;
@@ -135,15 +136,12 @@ namespace SDX2_RoutePlanner
         private static bool Inside(RectangleF a, RectangleF b) =>
             a.X >= b.X - 4 && a.Y >= b.Y - 4 && a.X + a.Width <= b.X + b.Width + 4 && a.Y + a.Height <= b.Y + b.Height + 4;
 
-        private static System.Reflection.FieldInfo bindingControl, bindingStyle;
-        private static readonly Dictionary<string, System.Reflection.FieldInfo> hudFields = new Dictionary<string, System.Reflection.FieldInfo>();
-
         private static void Control(List<MyTuple<string, Vector4, bool>> list, MyGuiScreenHudSpace hud, string field, string name, bool hudOn,
             Rectangle full)
         {
             try
             {
-                if (!hudFields.TryGetValue(field, out var fi)) hudFields[field] = fi = typeof(MyGuiScreenHudSpace).GetField(field, Any);
+                if (!controlFields.TryGetValue(field, out var fi)) controlFields[field] = fi = typeof(MyGuiScreenHudSpace).GetField(field, Any);
                 if (!(fi?.GetValue(hud) is MyGuiControlBase c)) return;
                 var tl = MyGuiManager.GetScreenCoordinateFromNormalizedCoordinate(c.GetPositionAbsoluteTopLeft());
                 var br = MyGuiManager.GetScreenCoordinateFromNormalizedCoordinate(c.GetPositionAbsoluteTopLeft() + c.Size);

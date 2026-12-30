@@ -18,6 +18,16 @@ public sealed class FlightInfo
     public bool Autopilot;
     public readonly List<Row> Rows = new List<Row>();
 
+    // the same flight laid out as the Route Plan's route info (DrawPlan)
+    private RoutePath path;
+    private double water = double.NaN; // litres the rest of the route burns
+    private MapSnapshot snap;
+    private BurnGuide.Phase doingNow;
+    private IList<(V3 Pos, SystemData.Sector From, SystemData.Sector To)> ahead;
+    /// <summary>The label / value rows of <see cref="DrawPlan"/>, in the colours of the theme now (it is the map's while
+    /// drawn there, the planner's own elsewhere, so they aren't kept).</summary>
+    public List<PlanPanel.InfoRow> Detail => PlanRows(snap, doingNow, ahead);
+
     /// <summary>The time, or "--" when it isn't known (no thrust read and not moving toward it).</summary>
     public static string Time(double s) => double.IsNaN(s) || double.IsInfinity(s) || s < 0 ? "--" : Fmt.Time(s);
 
@@ -47,25 +57,115 @@ public sealed class FlightInfo
         if (borders != null && borders.Count > 0)
         {
             var b = borders[0];
-            Add("Border", (b.From?.Dx ?? "open space") + " > " + (b.To?.Dx ?? "open space") + (b.To != null ? " " + b.To.Name : "") + "  " + Fmt.Dist(V3.Distance(s.ShipPos, b.Pos))
+            Add("Border", (b.From?.Dx ?? "open space") + " > " + (b.To?.Dx ?? "open space") + (b.To != null ? " " + b.To.Name : "") + "  " + Fmt.Dist(Along(p, b.Pos))
                 + (borders.Count > 1 ? "  (+" + (borders.Count - 1) + ")" : ""));
         }
         if (s.WaterRate > 0 && s.MaxAccel > 0.01 && s.WaterCap > 0)
         {
             double used = RouteFuel.Litres(p, s.MaxAccel, s.WaterRate), left = RouteFuel.LeftAfter(s.Water, s.WaterCap, used);
+            if (used > 0) f.water = used;
             if (used > 0) Add("Water", Fmt.Num(s.Water / s.WaterCap * 100, "0") + " % now, " + (left <= 0 ? "dry before the end" : Fmt.Num(left * 100, "0") + " % on arrival"), RouteFuel.Low(s.Water, s.WaterCap, used));
         }
         if (p.Final.TooFastToStop) Add("Warning", "too fast to stop there", true);
+        f.path = p; f.snap = s; f.doingNow = phase; f.ahead = borders;
         return f;
     }
 
-    /// <summary>The sector borders along the rest of the route.</summary>
-    public static List<(V3 Pos, SystemData.Sector From, SystemData.Sector To)> Borders(RoutePath p, V3 ship)
+    /// <summary>The route info rows as the Route Plan has them, for the flight under way: what is ahead of the ship now.</summary>
+    private List<PlanPanel.InfoRow> PlanRows(MapSnapshot s, BurnGuide.Phase phase, IList<(V3 Pos, SystemData.Sector From, SystemData.Sector To)> borders)
     {
-        var pts = new List<V3> { ship };
-        for (int i = p.Next; i < p.Waypoints.Count; i++) pts.Add(p.Waypoints[i].Pos);
-        pts.Add(p.Target);
-        return RouteHandoff.Crossings(pts);
+        var T = MapTheme.Current; var p = path; var r = p.First; var fin = p.Final;
+        var l = new List<PlanPanel.InfoRow>();
+        void Row(string label, string value, MapColor col) => l.Add(new PlanPanel.InfoRow(label, value, col));
+        int n = p.Next, count = p.Waypoints.Count + 1;
+        Row("To", fin.TargetSector.Dx + " " + fin.TargetSector.Name + (fin.StationAtTarget != null ? "  (" + Names.Short(fin.StationAtTarget.Name) + ")" : ""), T.Text);
+        if (n < p.Waypoints.Count)
+        {
+            Row("Next point", Names.Short(p.Waypoints[n].Name) + " (" + (n + 1) + " of " + count + ")   " + Fmt.Dist(r.Distance) + " in " + Time(r.Eta), T.Detour);
+            Row("Then", Names.Short(n + 1 < p.Waypoints.Count ? p.Waypoints[n + 1].Name : p.TargetName ?? ""), T.Detour);
+        }
+        foreach (var x in HostileZones.On(p, p.Zones)) Row("HOSTILE", HostileZones.Say(x), T.Warn);
+        Row("Speed", Fmt.Speed(s.ShipVel.Length), T.Text);
+        if (s.InGravity) Row("GRAVITY", "in " + (s.GravityName ?? "a planet") + "'s well, " + Fmt.Num(s.GravityG, "0.00") + " g", T.Warn);
+        if (fin.TooFastToStop) Row("OVERSHOOT", "too fast to stop at " + Names.Short(p.TargetName ?? "the end"), T.Warn);
+        string leg1 = p.Legs.Count > 1 ? " (leg 1)" : "";
+        if (r.HasBurnPlan)
+        {
+            // what is left of the leg: a burn or coast already over isn't listed
+            var left = new List<string>();
+            if (r.BurnTime > 1) left.Add("burn " + Fmt.Time(r.BurnTime));
+            if (r.CoastTime > 1) left.Add("coast " + Fmt.Time(r.CoastTime));
+            if (r.BrakeTime > 1) left.Add("brake " + Fmt.Time(r.BrakeTime));
+            if (left.Count > 0) Row("Remaining" + leg1, string.Join("   ", left), T.Burn);
+            if (r.FlipAt > 0 && r.BrakeTime > 1 && phase != BurnGuide.Phase.Brake) Row("Flip" + leg1, "in " + Fmt.Dist(r.FlipAt) + "  (T+" + Fmt.Time(r.BurnTime + r.CoastTime) + ")", T.Brake);
+            Row("Accel", Fmt.Num(r.MaxAccel, "0.0") + " m/s²  (" + Fmt.Num(r.MaxAccel / 9.81, "0.00") + " g)", T.Dim);
+        }
+        if (!double.IsNaN(water))
+        {
+            double end = RouteFuel.LeftAfter(s.Water, s.WaterCap, water);
+            Row("Water", RouteFuel.Volume(water) + ":  " + Fmt.Num(s.Water / s.WaterCap * 100, "0") + " % now → " + (end <= 0 ? "dry before " : Fmt.Num(end * 100, "0") + " % at ")
+                + Names.Short(p.TargetName ?? "destination"), RouteFuel.Low(s.Water, s.WaterCap, water) ? T.Warn : T.Coast);
+        }
+        Row("Closing", Fmt.Speed(r.ClosingSpeed) + "   drift " + Fmt.Speed(r.LateralSpeed), r.LateralSpeed > Math.Max(50, Math.Abs(r.ClosingSpeed) * 0.1) ? T.Border : T.Dim);
+        if (borders == null || borders.Count == 0) Row("Borders", "none: stays in " + SystemData.SectorAt(s.ShipPos).Dx + " (no Nexus transfer)", T.Dim);
+        else
+        {
+            const int shown = 3;
+            for (int i = 0; i < Math.Min(shown, borders.Count); i++)
+            {
+                var b = borders[i];
+                Row(i == 0 ? "Borders" : "", (b.From?.Dx ?? "open space") + " → " + (b.To?.Dx ?? "open space") + (b.To != null ? " " + b.To.Name : "") + " @ " + Fmt.Dist(Along(p, b.Pos)), T.Border);
+            }
+            if (borders.Count > shown) Row("", "+ " + (borders.Count - shown) + " more (Nexus transfers: stay in the seat)", T.Border);
+        }
+        return l;
+    }
+
+    /// <summary>How far along the route a point on it is, along the line flown (curves and all), as the Route Plan measures.</summary>
+    private static double Along(RoutePath p, V3 at)
+    {
+        double sum = 0, best = double.MaxValue, res = 0;
+        foreach (var g in p.Legs)
+        {
+            double off = g.Nearest(at, out var along);
+            if (off < best) { best = off; res = sum + along; }
+            sum += g.Distance;
+        }
+        return res;
+    }
+
+    /// <summary>
+    /// The flight info laid out as the Route Plan is: its header, who flies and what the ship is doing, the big figures,
+    /// the timeline and the route info rows, then SHOW ON HUD and CLOSE. The last rows are left out on a screen too short for them.
+    /// </summary>
+    public Hit DrawPlan(PanelUi ui, float x, float y, float w, float screenH, float px, bool onHud, string note = null)
+    {
+        var c = ui.C; var T = MapTheme.Current;
+        bool timeline = path.First.HasBurnPlan;
+        float pad = px * 1.1f, sp = px * 0.9f, head = PanelStyle.HeaderH(px), top = px * 1.7f, foot = (note == null ? 0 : px * 1.4f) + px * 3.0f;
+        var rows = Detail;
+        while (rows.Count > 3 && y + head + top + PlanPanel.InfoH(px, timeline, rows.Count) + foot > screenH - px) rows.RemoveAt(rows.Count - 1);
+        var hit = new Hit { Panel = new Box(x, y, w, head + top + PlanPanel.InfoH(px, timeline, rows.Count) + foot) };
+        PanelStyle.Frame(c, hit.Panel, px / 12f, px, "FLIGHT INFO  to " + Destination, path.Final.TargetSector.Dx, PlanPanel.Panel);
+        float ty = y + head, iw = w - pad * 2;
+        PlanPanel.FitText(c, Status, x + pad, ty, sp, T.Accent, iw);
+        ty += top;
+        PlanPanel.DrawInfo(c, x + pad, ty, iw, px, PlanPanel.Tiles(path, snap, water), timeline ? path.First : null, path.Legs.Count > 1, rows);
+        if (note != null) PlanPanel.FitText(c, note, x + pad, hit.Panel.Bottom - foot + px * 0.1f, sp * 0.85f, PlanPanel.Dim, iw);
+        float by = hit.Panel.Bottom - px * 2.6f, gap = px * 0.6f, bw = iw - gap;
+        hit.Hud = ui.Button(new Box(x + pad, by, bw * 0.62f, px * 1.9f), onHud ? "HIDE ON HUD" : "SHOW ON HUD", px, PlanPanel.Go, onHud);
+        hit.Close = ui.Button(new Box(x + pad + bw * 0.62f + gap, by, bw * 0.38f, px * 1.9f), "CLOSE", px, PlanPanel.Dim);
+        return hit;
+    }
+
+    /// <summary>The sector borders along the rest of the route: where its legs' line (curves and all) crosses them, the
+    /// crossings the Route Plan lists.</summary>
+    public static List<(V3 Pos, SystemData.Sector From, SystemData.Sector To)> Borders(RoutePath p)
+    {
+        var found = new List<(V3, SystemData.Sector, SystemData.Sector)>();
+        foreach (var g in p.Legs)
+            foreach (var x in g.BordersCrossed()) found.Add((x.Pos, x.From, x.To));
+        return found;
     }
 
     public const float WidthPx = 25;
